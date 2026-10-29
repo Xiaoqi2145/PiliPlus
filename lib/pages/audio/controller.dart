@@ -208,7 +208,8 @@ class AudioController extends GetxController
       ..onPause = onPause
       ..onSeek = onSeek
       ..onSkipToNext = onSkipToNext
-      ..onSkipToPrevious = onSkipToPrevious;
+      ..onSkipToPrevious = onSkipToPrevious
+      ..shouldKeepAlive = () => _playIntent;
 
     animController = AnimationController(
       vsync: this,
@@ -561,7 +562,10 @@ class AudioController extends GetxController
         }
       }),
       stream.error.listen((_) {
-        if (_playIntent) _recoverStreamAfterError();
+        if (_playIntent) {
+          videoPlayerServiceHandler?.onMediaError();
+          _recoverStreamAfterError();
+        }
       }),
     ];
   }
@@ -599,13 +603,20 @@ class AudioController extends GetxController
           } else {
             await _queryPlayUrl(generation: playGeneration);
           }
-          if (player.state.playing) return;
+          if (player.state.playing) {
+            videoPlayerServiceHandler?.resumeFromMediaError();
+            return;
+          }
         } catch (_) {}
       }
     } finally {
       if (generation == _streamRecoveryGeneration) {
         _streamRecoveryInProgress = false;
-        videoPlayerServiceHandler?.endTransition(playing: false);
+        if (_playIntent) {
+          videoPlayerServiceHandler?.endTransition(playing: true);
+        } else {
+          videoPlayerServiceHandler?.endTransition(playing: false);
+        }
       }
     }
   }
@@ -974,6 +985,7 @@ class AudioController extends GetxController
       ..onSeek = null
       ..onSkipToNext = null
       ..onSkipToPrevious = null
+      ..shouldKeepAlive = null
       ..onVideoDetailDispose(hashCode.toString())
       ..clearIfNeeded();
     _subscriptions?.forEach((e) => e.cancel());

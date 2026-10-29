@@ -582,7 +582,11 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         ..bvid = prevBvid
         ..aid = prevAid
         ..cid.value = prevCid;
-      videoPlayerServiceHandler?.endTransition(playing: false);
+      if (videoDetailCtr.isPlaybackOwnedByPip) {
+        videoPlayerServiceHandler?.extendTransition();
+      } else {
+        videoPlayerServiceHandler?.endTransition(playing: false);
+      }
       if (kDebugMode) debugPrint('ugc onChangeEpisode: $e');
       return false;
     }

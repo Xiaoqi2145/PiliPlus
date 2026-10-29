@@ -340,7 +340,11 @@ class PgcIntroController extends CommonIntroController {
         ..bvid = prevVideoCtrBvid
         ..aid = prevVideoCtrAid
         ..cid.value = prevVideoCtrCid;
-      videoPlayerServiceHandler?.endTransition(playing: false);
+      if (videoDetailCtr.isPlaybackOwnedByPip) {
+        videoPlayerServiceHandler?.extendTransition();
+      } else {
+        videoPlayerServiceHandler?.endTransition(playing: false);
+      }
       if (kDebugMode) debugPrint('pgc onChangeEpisode: $e');
       return false;
     }

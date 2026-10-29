@@ -21,7 +21,8 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart'
+    show ValueGetter, kDebugMode, visibleForTesting;
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
 import 'package:path/path.dart' as path;
@@ -59,24 +60,77 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   Future<void>? Function(Duration position)? onSeek;
   Future<void>? Function()? onSkipToNext;
   Future<void>? Function()? onSkipToPrevious;
+  ValueGetter<bool>? shouldKeepAlive;
 
   bool _isTransitioning = false;
+  bool _userPaused = false;
   Timer? _pauseTimer;
   Timer? _transitionTimer;
   int _transitionGeneration = 0;
+  bool _recoveryPending = false;
+  bool _playRequested = false;
+  Timer? _backgroundRetryTimer;
+
+  static const _kBackgroundRetryWindow = Duration(minutes: 10);
+
+  @visibleForTesting
+  static const backgroundRetryWindow = _kBackgroundRetryWindow;
+
+  @visibleForTesting
+  static void resetForTesting() => _item.clear();
 
   @override
   Future<void> play() {
-    return onPlay?.call() ??
+    _transitionGeneration++;
+    _transitionTimer?.cancel();
+    _transitionTimer = null;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _cancelBackgroundRetry();
+    _isTransitioning = false;
+    _recoveryPending = false;
+    _lastConfig = null;
+    _playRequested = false;
+    _playRequested = true;
+    _userPaused = false;
+    final callback = onPlay?.call();
+    if (callback != null && _isTransitioning) {
+      extendTransition();
+    }
+    return callback ??
         PlPlayerController.playIfExists() ??
         Future.syncValue(null);
   }
 
   @override
   Future<void> pause() {
+    _playRequested = false;
+    _userPaused = true;
+    _transitionGeneration++;
+    _transitionTimer?.cancel();
+    _transitionTimer = null;
+    _publishPaused();
     return onPause?.call() ??
         PlPlayerController.pauseIfExists() ??
         Future.syncValue(null);
+  }
+
+  void _publishPaused() {
+    if (!enableBackgroundPlay) return;
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _transitionTimer?.cancel();
+    _transitionTimer = null;
+    _cancelBackgroundRetry();
+    _isTransitioning = false;
+    _recoveryPending = false;
+    _lastConfig = null;
+    playbackState.add(
+      playbackState.value.copyWith(
+        processingState: AudioProcessingState.ready,
+        playing: false,
+      ),
+    );
   }
 
   CommonIntroController? _findIntroController() {
@@ -157,15 +211,34 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
 
-    if (onPlay != null && debugLabel == 'onVideoPaused') return;
+    if (_userPaused) {
+      if (status.isPlaying) return;
+      _publishPaused();
+      return;
+    }
+
+    if (onPlay != null && debugLabel == 'onVideoPaused' && !_shouldKeepAlive) {
+      // video_page 会晚于平台暂停回调注册 onPlay。这里仍要收敛到暂停，
+      // 否则首次暂停会让通知图标一直显示为“暂停中”。
+      _pauseTimer?.cancel();
+      _pauseTimer = Timer(const Duration(milliseconds: 300), () {
+        if (!_isTransitioning && !_shouldKeepAlive && _userPaused) {
+          _publishPaused();
+        }
+      });
+      return;
+    }
 
     // A media_kit playing=false can arrive just before completed. Delay the
-    // paused publication so an automatic item transition can keep the
-    // foreground service alive.
+    // paused publication so an automatic item transition or an unexpected
+    // media-stream interruption can keep the foreground service alive.
     if (!status.isPlaying && !isBuffering && !_isTransitioning) {
       _pauseTimer?.cancel();
       _pauseTimer = Timer(const Duration(milliseconds: 450), () {
-        if (!_isTransitioning) {
+        if (_shouldKeepAlive && !_userPaused) {
+          _recoveryPending = true;
+          beginTransition();
+        } else if (!_isTransitioning) {
           _publishState(
             status,
             false,
@@ -308,9 +381,29 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   static const _kTransitionTimeout = Duration(seconds: 45);
 
   void beginTransition() {
-    if (!enableBackgroundPlay || _item.isEmpty) return;
+    if (!enableBackgroundPlay) return;
+    _userPaused = false;
     _pauseTimer?.cancel();
+    _backgroundRetryTimer ??= Timer(_kBackgroundRetryWindow, () {
+      _backgroundRetryTimer = null;
+      if (_isTransitioning && !_userPaused) {
+        // The service kept running through the bounded retry window. If the
+        // media is still stalled, release it so Android can reclaim the
+        // process instead of leaving a permanently buffering notification.
+        endTransition(playing: false);
+      }
+    });
+    // 已处于过渡态时仍要刷新兜底计时器。媒体错误往往紧随缓冲状态变化，
+    // 不能因为标志位已经为 true 就沿用旧的到点时间提前断开恢复。
+    if (_isTransitioning) {
+      _recoveryPending = true;
+      _playRequested = true;
+      _armTransitionTimer(_transitionGeneration);
+      return;
+    }
+    _recoveryPending = true;
     _isTransitioning = true;
+    _playRequested = true;
     // 过渡态参与去重键，必须失效上一次缓存，否则状态翻转会被吞掉
     _lastConfig = null;
     _transitionGeneration++;
@@ -321,6 +414,14 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         playing: true,
       ),
     );
+  }
+
+  void resumeFromMediaError() {
+    if (!_recoveryPending || _userPaused || shouldKeepAlive?.call() == false) {
+      return;
+    }
+    _playRequested = true;
+    endTransition(playing: true);
   }
 
   void _armTransitionTimer(int generation) {
@@ -344,15 +445,37 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _armTransitionTimer(_transitionGeneration);
   }
 
+  /// 媒体流报错后，media_kit 可能先发出 `playing=false` 并短暂清除
+  /// `buffering`。这不是用户暂停：在恢复结果出来前必须继续保持前台服务
+  /// 和唤醒锁，否则 Android 会在进程被回收后留下“播放器缓冲、通知消失”。
+  void onMediaError() {
+    if (!enableBackgroundPlay) return;
+    if (_userPaused || shouldKeepAlive?.call() == false) return;
+    _recoveryPending = true;
+    beginTransition();
+  }
+
+  bool get _shouldKeepAlive =>
+      !_userPaused && (shouldKeepAlive?.call() ?? _playRequested);
+
   void endTransition({required bool playing}) {
-    if (!_isTransitioning) return;
+    if (!_isTransitioning) {
+      // A media stream can fail without going through buffering. If the
+      // transient `playing=false` already left transition state, this still
+      // needs to be treated as an automatic recovery, not a user pause.
+      if (playing || !_recoveryPending) return;
+    }
     _transitionGeneration++;
     _transitionTimer?.cancel();
     _transitionTimer = null;
+    _cancelBackgroundRetry();
     _isTransitioning = false;
+    _recoveryPending = false;
+    if (!playing) _userPaused = true;
     // 过渡态离开后同样要让去重键失效
     _lastConfig = null;
     if (!enableBackgroundPlay || _item.isEmpty) return;
+    _pauseTimer?.cancel();
     playbackState.add(
       playbackState.value.copyWith(
         processingState: playing
@@ -361,6 +484,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         playing: playing,
       ),
     );
+  }
+
+  void _cancelBackgroundRetry() {
+    _backgroundRetryTimer?.cancel();
+    _backgroundRetryTimer = null;
   }
 
   void onVideoDetailChange(
@@ -479,7 +607,13 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     if (!enableBackgroundPlay) return;
     _pauseTimer?.cancel();
     _transitionTimer?.cancel();
+    _cancelBackgroundRetry();
+    shouldKeepAlive = null;
     _isTransitioning = false;
+    _recoveryPending = false;
+    _playRequested = false;
+    _userPaused = false;
+    _lastConfig = null;
     mediaItem.add(null);
     _item.clear();
     _lastPos = null;

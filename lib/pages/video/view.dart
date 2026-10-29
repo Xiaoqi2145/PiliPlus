@@ -521,6 +521,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       skipToNext: () => introController.nextPlay(),
       skipToPrevious: () => introController.prevPlay(),
     );
+    videoPlayerServiceHandler?.shouldKeepAlive = () =>
+        plPlayerController?.wantsPlayback ?? false;
   }
 
   Future<void>? playCallBack() {

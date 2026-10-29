@@ -841,6 +841,8 @@ class VideoDetailController extends GetxController
     ownedByPip: PipOverlayService.ownsVideoController(this),
   );
 
+  bool get isPlaybackOwnedByPip => _isPlaybackOwnedByPip;
+
   /// CDN 地址过期后的兜底：重新获取播放地址并重建媒体源。
   ///
   /// 仅在"当前播放器确实在播本 controller 的视频"时才接管——播放器是跨页面
@@ -947,6 +949,7 @@ class VideoDetailController extends GetxController
   bool isQuerying = false;
   int _queryGeneration = 0;
   bool _queryPending = false;
+
   /// 补跑时使用的最新一次请求的参数（见 queryVideoUrl 的并发分支）
   bool _pendingFromReset = false;
   bool _pendingAutoFullScreenFlag = false;
@@ -1169,7 +1172,11 @@ class VideoDetailController extends GetxController
           await initPlayerIfNeeded(autoFullScreenFlag, generation);
           return true;
         } else {
-          videoPlayerServiceHandler?.endTransition(playing: false);
+          if (_isPlaybackOwnedByPip && videoPlayerServiceHandler != null) {
+            videoPlayerServiceHandler?.extendTransition();
+          } else {
+            videoPlayerServiceHandler?.endTransition(playing: false);
+          }
           SmartDialog.showToast('视频资源不存在');
           if (isRestoringFromPip) {
             // 播放器仍持有有效数据源，只是元数据刷新失败，保留播放状态
@@ -1243,7 +1250,11 @@ class VideoDetailController extends GetxController
       await initPlayerIfNeeded(autoFullScreenFlag, generation);
       return true;
     } else {
-      videoPlayerServiceHandler?.endTransition(playing: false);
+      if (_isPlaybackOwnedByPip && videoPlayerServiceHandler != null) {
+        videoPlayerServiceHandler?.extendTransition();
+      } else {
+        videoPlayerServiceHandler?.endTransition(playing: false);
+      }
       if (isRestoringFromPip) {
         // 播放器仍在正常播放，只是元数据刷新失败；不能因此把已有的
         // 播放器区域销毁。消费掉恢复标志，后续操作回到常规流程。
