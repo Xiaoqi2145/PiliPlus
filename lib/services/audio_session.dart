@@ -2,7 +2,15 @@ import 'dart:async';
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/services/service_locator.dart';
 import 'package:audio_session/audio_session.dart';
+
+/// A queued focus operation only runs while no newer operation has superseded
+/// it. This prevents a delayed abandon from cancelling a newer play request.
+bool shouldApplyAudioFocusRequest({
+  required int requestGeneration,
+  required int latestGeneration,
+}) => requestGeneration >= latestGeneration;
 
 class AudioSessionHandler {
   late final AudioSession _session;
@@ -13,14 +21,25 @@ class AudioSessionHandler {
   PlPlayerController? _duckedPlayer;
   PlPlayerController? _interruptedPlayer;
   Future<void> _focusQueue = Future<void>.value();
+  int _focusRequestGeneration = 0;
 
   Future<bool> setActive(bool active) {
+    final requestGeneration = ++_focusRequestGeneration;
     // Audio focus requests and abandons must be serialized.  A completion,
     // user pause, interruption recovery and a new play request can otherwise
     // cross each other and leave Android holding (or having lost) focus.
     final operation = _focusQueue.then((_) async {
       await _ready;
       if (!active) {
+        // A pause followed quickly by play must leave the latest activation
+        // intact. The stale abandon may have been queued before that play
+        // request but executes after it.
+        if (!shouldApplyAudioFocusRequest(
+          requestGeneration: requestGeneration,
+          latestGeneration: _focusRequestGeneration,
+        )) {
+          return true;
+        }
         _restoreDuckedVolume();
         return _session.setActive(false);
       }
@@ -28,6 +47,12 @@ class AudioSessionHandler {
       // Always request focus on play.  The session may still be configured as
       // active after another app took focus, so de-duplicating this call would
       // prevent the app from reclaiming focus when playback is started again.
+      if (!shouldApplyAudioFocusRequest(
+        requestGeneration: requestGeneration,
+        latestGeneration: _focusRequestGeneration,
+      )) {
+        return true;
+      }
       return _session.setActive(true);
     });
     _focusQueue = operation.then<void>(
@@ -66,11 +91,13 @@ class AudioSessionHandler {
             }
             break;
           case AudioInterruptionType.pause:
+            videoPlayerServiceHandler?.pauseForInterruption();
             await PlPlayerController.pauseIfExists(isInterrupt: true);
             _playInterrupted = true;
             _interruptedPlayer = player;
             break;
           case AudioInterruptionType.unknown:
+            videoPlayerServiceHandler?.pauseForInterruption();
             await PlPlayerController.pauseIfExists(isInterrupt: true);
             // Unknown interruptions (including permanent focus loss) must not
             // be resumed automatically when the platform later reports gain.
@@ -92,11 +119,17 @@ class AudioSessionHandler {
                     PlayerStatus.paused;
             _playInterrupted = false;
             _interruptedPlayer = null;
-            if (shouldResume) PlPlayerController.playIfExists();
+            if (shouldResume) {
+              videoPlayerServiceHandler?.clearInterruption();
+              PlPlayerController.playIfExists();
+            } else {
+              videoPlayerServiceHandler?.clearInterruption();
+            }
             break;
           case AudioInterruptionType.unknown:
             _playInterrupted = false;
             _interruptedPlayer = null;
+            videoPlayerServiceHandler?.clearInterruption();
             break;
         }
       }

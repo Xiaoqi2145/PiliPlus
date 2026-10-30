@@ -115,6 +115,23 @@ void main() {
     expect(handler.playbackState.value.playing, isFalse);
   });
 
+  test('interruption pause is not overwritten by buffering', () {
+    handler.pauseForInterruption();
+    handler.onUpdateState(
+      PlayerStatus.paused,
+      true,
+      false,
+      position: const Duration(minutes: 30),
+      speed: 1,
+    );
+
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.ready,
+    );
+    expect(handler.playbackState.value.playing, isFalse);
+  });
+
   test('background retry window is bounded', () {
     expect(
       VideoPlayerServiceHandler.backgroundRetryWindow,

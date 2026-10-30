@@ -64,6 +64,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   bool _isTransitioning = false;
   bool _userPaused = false;
+  bool _interrupted = false;
   Timer? _pauseTimer;
   Timer? _transitionTimer;
   int _transitionGeneration = 0;
@@ -89,10 +90,12 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _cancelBackgroundRetry();
     _isTransitioning = false;
     _recoveryPending = false;
+    _interrupted = false;
     _lastConfig = null;
     _playRequested = false;
     _playRequested = true;
     _userPaused = false;
+    _interrupted = false;
     final callback = onPlay?.call();
     if (callback != null && _isTransitioning) {
       extendTransition();
@@ -106,6 +109,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   Future<void> pause() {
     _playRequested = false;
     _userPaused = true;
+    _interrupted = false;
     _transitionGeneration++;
     _transitionTimer?.cancel();
     _transitionTimer = null;
@@ -113,6 +117,22 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     return onPause?.call() ??
         PlPlayerController.pauseIfExists() ??
         Future.syncValue(null);
+  }
+
+  /// Pause caused by another app taking audio focus. Keep the resumable intent
+  /// so the focus handler can resume later, but show a paused media session.
+  void pauseForInterruption() {
+    _playRequested = true;
+    _userPaused = true;
+    _interrupted = true;
+    _transitionGeneration++;
+    _transitionTimer?.cancel();
+    _transitionTimer = null;
+    _publishPaused();
+  }
+
+  void clearInterruption() {
+    _interrupted = false;
   }
 
   void _publishPaused() {
@@ -124,6 +144,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _cancelBackgroundRetry();
     _isTransitioning = false;
     _recoveryPending = false;
+    _interrupted = false;
     _lastConfig = null;
     playbackState.add(
       playbackState.value.copyWith(
@@ -211,7 +232,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
 
-    if (_userPaused) {
+    if (_userPaused || _interrupted) {
       if (status.isPlaying) return;
       _publishPaused();
       return;
@@ -235,7 +256,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     if (!status.isPlaying && !isBuffering && !_isTransitioning) {
       _pauseTimer?.cancel();
       _pauseTimer = Timer(const Duration(milliseconds: 450), () {
-        if (_shouldKeepAlive && !_userPaused) {
+        if (_shouldKeepAlive && !_userPaused && !_interrupted) {
           _recoveryPending = true;
           beginTransition();
         } else if (!_isTransitioning) {
@@ -382,6 +403,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   void beginTransition() {
     if (!enableBackgroundPlay) return;
+    if (_interrupted) {
+      _publishPaused();
+      return;
+    }
     _userPaused = false;
     _pauseTimer?.cancel();
     _backgroundRetryTimer ??= Timer(_kBackgroundRetryWindow, () {
@@ -417,7 +442,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void resumeFromMediaError() {
-    if (!_recoveryPending || _userPaused || shouldKeepAlive?.call() == false) {
+    if (!_recoveryPending ||
+        _userPaused ||
+        _interrupted ||
+        shouldKeepAlive?.call() == false) {
       return;
     }
     _playRequested = true;
@@ -450,7 +478,9 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   /// 和唤醒锁，否则 Android 会在进程被回收后留下“播放器缓冲、通知消失”。
   void onMediaError() {
     if (!enableBackgroundPlay) return;
-    if (_userPaused || shouldKeepAlive?.call() == false) return;
+    if (_userPaused || _interrupted || shouldKeepAlive?.call() == false) {
+      return;
+    }
     _recoveryPending = true;
     beginTransition();
   }
@@ -613,6 +643,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _recoveryPending = false;
     _playRequested = false;
     _userPaused = false;
+    _interrupted = false;
     _lastConfig = null;
     mediaItem.add(null);
     _item.clear();

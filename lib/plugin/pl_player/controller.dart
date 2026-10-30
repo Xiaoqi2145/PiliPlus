@@ -1,6 +1,6 @@
 import 'dart:async' show Completer, StreamSubscription, Timer, unawaited;
 import 'dart:convert' show ascii, utf8;
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
 
@@ -29,6 +29,8 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/frame_probe.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
 import 'package:PiliPlus/services/live_pip_overlay_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
 import 'package:PiliPlus/services/service_locator.dart';
@@ -54,7 +56,8 @@ import 'package:PiliPlus/utils/utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, kProfileMode;
 import 'package:flutter/services.dart'
     show DeviceOrientation, HapticFeedback, KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -74,6 +77,18 @@ typedef PlayCallback = Future<void>? Function();
 typedef SkipCallback = bool Function();
 
 typedef PlayOwner = ({String tag, Type type});
+
+enum PlaybackToggleAction { play, pause }
+
+/// 中央播放控件只选择动作，真正的播放/暂停必须经过控制器以维护音频焦点。
+PlaybackToggleAction playbackToggleActionFor({
+  required bool isLive,
+  required bool isCompleted,
+  required bool isPlaying,
+}) {
+  if (!isLive && isCompleted) return PlaybackToggleAction.play;
+  return isPlaying ? PlaybackToggleAction.pause : PlaybackToggleAction.play;
+}
 
 class _RateRequest {
   _RateRequest({
@@ -150,6 +165,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   double? _longPressBaseSpeed;
   bool _longPressSessionActive = false;
   final Stopwatch _rateTraceClock = Stopwatch()..start();
+  PlaybackRateTrace? _playbackRateTrace;
+  // 只由 [_requestPlaybackRate] 记录、由长按结束分支清掉的最近一次长按请求。
+  // 采样窗口会跨过恢复请求，结束时没法再从其他字段推回「这一轮是哪个速度
+  // 切到哪个速度」。
+  int? _longPressTraceRequestId;
+  String _longPressTraceSource = '';
 
   final RxDouble volume = RxDouble(
     PlatformUtils.isDesktop ? Pref.desktopVolume : 1.0,
@@ -180,6 +201,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   bool _autoPlay = false;
   bool _playIntent = false;
+  int _playbackIntentGeneration = 0;
 
   /// 媒体源多次重开都失败时的兜底回调：由页面层重新获取播放地址并重建媒体源。
   ///
@@ -766,6 +788,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       enableHeart = false;
     }
 
+    if (kDebugMode || kProfileMode) {
+      ExperimentLog.instance.attach(
+        File(path.join(appSupportDirPath, 'longpress_trace.log')),
+      );
+    }
+
     if (Platform.isAndroid) {
       // 原生侧 PiP 状态变化推送，用于同步应用内小窗与系统 PiP
       Utils.channel.setMethodCallHandler((call) async {
@@ -869,6 +897,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       // 基准倍速都已失效，必须在这里结束，否则 _initializePlayer 会把
       // 提升后的倍速当作新的常规倍速写下去。
       _cancelLongPressSessionForNormalRateChange();
+      _playbackRateTrace?.stop('mediaChanged');
       if (_videoPlayerController != null &&
           _videoPlayerController!.state.playing) {
         // setDataSource is also used for automatic next-item transitions.
@@ -1133,9 +1162,29 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _stopWakeLock() {
+    // 这里只处理屏幕唤醒，不负责自动恢复播放。异常停流由 stream.error 和
+    // buffering 监听接管；否则用户暂停后也会被这里重新拉起。
     WakelockPlus.disable();
     _updatePlaybackState(debugLabel: 'onVideoPaused');
   }
+
+  void _retryPlaybackAfterInterruption() {
+    if (!_shouldRecoverStreamInterruption) return;
+    unawaited(
+      () async {
+        try {
+          await play(hideControls: false);
+        } catch (_) {
+          // Keep the media-session state recoverable; stream.error owns the
+          // address refresh and notification state.
+          _updatePlaybackState();
+        }
+      }(),
+    );
+  }
+
+  bool get _shouldRecoverStreamInterruption =>
+      _playIntent && isBuffering.value && !playerStatus.isCompleted;
 
   void _updatePlaybackState({Duration? position, String? debugLabel}) {
     videoPlayerServiceHandler?.onUpdateState(
@@ -1253,6 +1302,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         // 已收敛到 audio_handler 的 onUpdateState，这里只负责发布。
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
+          if (!buffering &&
+              _shouldRecoverStreamInterruption &&
+              !player.state.playing &&
+              !player.state.completed) {
+            _retryPlaybackAfterInterruption();
+            return;
+          }
           _updatePlaybackState();
         }
       }),
@@ -1281,6 +1337,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           return;
         }
         if (_playIntent) {
+          videoPlayerServiceHandler?.onMediaError();
           _recoverStreamAfterError();
         }
         if (event.startsWith("Failed to open https://") ||
@@ -1328,10 +1385,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void> _recoverStreamAfterError() async {
-    if (_streamRecoveryInProgress || dataSource is FileSource) return;
+    if (_streamRecoveryInProgress || dataSource is FileSource || !_playIntent) {
+      return;
+    }
     final player = _videoPlayerController;
     if (player == null) return;
     _streamRecoveryInProgress = true;
+    final playIntentGeneration = _playbackIntentGeneration;
     final generation = ++_streamRecoveryGeneration;
     videoPlayerServiceHandler?.beginTransition();
     var recovered = false;
@@ -1344,10 +1404,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ];
       for (final delay in delays) {
         await Future<void>.delayed(delay);
-        if (generation != _streamRecoveryGeneration || !_playIntent) return;
+        if (generation != _streamRecoveryGeneration ||
+            playIntentGeneration != _playbackIntentGeneration ||
+            !_playIntent) {
+          return;
+        }
         if (player.state.playing) {
           recovered = true;
-          return;
+          break;
         }
         // 每次重试都为过渡态续命，避免恢复过程被过渡期上限判死
         videoPlayerServiceHandler?.extendTransition();
@@ -1360,15 +1424,39 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         } catch (_) {}
       }
       // 反复重开同一地址仍失败：多半是 CDN 地址已过期，交给页面层重取
-      if (generation == _streamRecoveryGeneration && _playIntent) {
+      if (generation == _streamRecoveryGeneration &&
+          playIntentGeneration == _playbackIntentGeneration &&
+          _playIntent) {
         recovered = await onMediaSourceExpired?.call() ?? false;
+      }
+      // queryVideoUrl 返回 true 只表示新地址已交给 playerInit；播放器开始
+      // 出声前仍未真正恢复。此处在短暂等待后确认一次，避免把请求成功
+      // 误当成播放成功，导致恢复线程结束后通知停在缓冲态。
+      if (recovered && !player.state.playing) {
+        for (var i = 0; i < 5; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          if (player.state.playing ||
+              !_playIntent ||
+              playIntentGeneration != _playbackIntentGeneration) {
+            break;
+          }
+          videoPlayerServiceHandler?.extendTransition();
+        }
+        recovered = player.state.playing;
       }
     } finally {
       if (generation == _streamRecoveryGeneration) {
         _streamRecoveryInProgress = false;
-        // 已由页面层接管恢复时不结束过渡态：重建成功后 stream.playing
-        // 监听会调用 endTransition(playing: true)
-        if (!recovered) {
+        if (playIntentGeneration != _playbackIntentGeneration || !_playIntent) {
+          videoPlayerServiceHandler?.endTransition(playing: false);
+        } else if (recovered) {
+          videoPlayerServiceHandler?.resumeFromMediaError();
+        } else if (_playIntent) {
+          // Recovery failed but the user still wants playback. Keep the
+          // foreground session and wake lock; the page-level playurl retry may
+          // still complete, and normal stream errors can re-enter this path.
+          videoPlayerServiceHandler?.extendTransition();
+        } else {
           videoPlayerServiceHandler?.endTransition(playing: false);
         }
       }
@@ -1466,6 +1554,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _longPressBaseSpeed = null;
     _longPressTargetSpeed = null;
     _longPressTraceSession = null;
+    _longPressTraceRequestId = null;
+    _longPressTraceSource = '';
     longPressStatus.value = false;
   }
 
@@ -1492,6 +1582,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
     final previous = _pendingRateRequest;
     _pendingRateRequest = request;
+    if (sessionId != null && source.startsWith('longPress')) {
+      _longPressTraceRequestId = requestId;
+      _longPressTraceSource = source;
+    }
     // A pending request is deliberately latest-wins. Its caller has no useful
     // work left to wait for because the newer request superseded its target.
     if (previous != null && !previous.completer.isCompleted) {
@@ -1540,8 +1634,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
 
         try {
-          final currentRate = player.state.rate;
-          if ((currentRate - request.speed).abs() >= 0.0001) {
+          if (kDebugMode || kProfileMode) {
+            // 只有在没有正在采样的窗口时才开新窗。长按 → 松手会产生两次请求，
+            // 若每次请求都重启，恰好会把松手之后最需要观察的几秒截断。
+            if (_playbackRateTrace?.isRunning != true) {
+              (_playbackRateTrace ??= _createPlaybackRateTrace()).start(
+                request: requestId,
+                source: _longPressTraceRequestId == requestId
+                    ? _longPressTraceSource
+                    : request.source,
+                target: request.speed,
+                context: _playbackTraceContext(source: request.source),
+              );
+            }
+          }
+          // setRate updates state.rate before mpv accepts the write. A failed
+          // restore must retry against the native rate, not that optimistic cache.
+          final currentRate =
+              _readNativePlaybackRate(player) ?? player.state.rate;
+          if ((currentRate - request.speed).abs() >= 0.0001 ||
+              (player.state.rate - request.speed).abs() >= 0.0001) {
             _traceLongPressRate(
               'setRateStart',
               requestId: requestId,
@@ -1550,6 +1662,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               sessionId: request.sessionId,
             );
             await player.setRate(request.speed);
+            _playbackRateTrace?.sample('rateApplied');
             _traceLongPressRate(
               'setRateDone',
               requestId: requestId,
@@ -1561,9 +1674,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
           // 以 mpv 回读值为准；读不到时退回 state.rate 并保持原有宽容行为。
           final nativeRate = _readNativePlaybackRate(player);
-          final actualRate = nativeRate ?? (player.state.rate > 0
-              ? player.state.rate
-              : request.speed);
+          final actualRate =
+              nativeRate ??
+              (player.state.rate > 0 ? player.state.rate : request.speed);
           _traceLongPressRate(
             'state.rate',
             requestId: requestId,
@@ -1595,8 +1708,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               source: request.source,
               sessionId: request.sessionId,
             );
+            _longPressTraceRequestId = null;
+            _longPressTraceSource = '';
           }
         } catch (error, stackTrace) {
+          _playbackRateTrace?.sample('rateError');
           if (kDebugMode) {
             debugPrint('playback rate change failed: $error\n$stackTrace');
           }
@@ -1668,6 +1784,45 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!request.completer.isCompleted) {
       request.completer.complete();
     }
+  }
+
+  String _getPlayerProperty(String name) {
+    try {
+      return _videoPlayerController?.getProperty(name) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  PlaybackRateTrace _createPlaybackRateTrace() => PlaybackRateTrace(
+    readProperty: _getPlayerProperty,
+    onSample: ExperimentLog.instance.write,
+  );
+
+  /// 一次采样窗口内不变的配置快照。
+  ///
+  /// 决定倍速卡顿与失步的分支（显示同步模式、音画异步阈值、音高修正）都来自
+  /// options，而不是逐秒变化的 `avsync`；长按与固定倍速走的是同一条 setRate，
+  /// 只有把两者当时的选项并排比较才能看出差异。
+  Map<String, Object?> _playbackTraceContext({required String source}) {
+    int? intOrNull(String name) => int.tryParse(_getPlayerProperty(name));
+    double? doubleOrNull(String name) =>
+        double.tryParse(_getPlayerProperty(name));
+    return {
+      'triggerSource': source,
+      'longPressSpeedSetting': Pref.longPressSpeedDefault,
+      'autoLongPressSpeed': Pref.enableAutoLongPressSpeed,
+      'normalSpeed': _normalPlaybackSpeed,
+      'videoSyncOption': _getPlayerProperty('video-sync'),
+      'autosyncOption': _getPlayerProperty('autosync'),
+      'frameDropping': intOrNull('framedrop'),
+      'syncMaxAudioChange': doubleOrNull('video-sync-max-audio-change'),
+      'syncMaxVideoChange': doubleOrNull('video-sync-max-video-change'),
+      'pitchCorrection': _getPlayerProperty('audio-pitch-correction'),
+      'aoOption': _getPlayerProperty('ao'),
+      'hwdecOption': _getPlayerProperty('hwdec'),
+      'videoFormat': _getPlayerProperty('video-format'),
+    };
   }
 
   void _commitPlaybackRate(
@@ -1745,6 +1900,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 播放视频
   Future<void> play({bool repeat = false, bool hideControls = true}) async {
     if (_playerCount == 0) return;
+    final intentGeneration = ++_playbackIntentGeneration;
     // 播放时自动隐藏控制条
     controls = !hideControls;
     // repeat为true，将从头播放
@@ -1753,6 +1909,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     final focusGranted = await audioSessionHandler?.setActive(true) ?? true;
+    if (intentGeneration != _playbackIntentGeneration) return;
     if (!focusGranted) {
       playerStatus = .paused;
       return;
@@ -1763,6 +1920,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     try {
       await _videoPlayerController?.play();
     } catch (_) {
+      if (intentGeneration == _playbackIntentGeneration) _playIntent = false;
       await audioSessionHandler?.setActive(false);
       rethrow;
     }
@@ -1773,10 +1931,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
     if (!isInterrupt) {
+      cancelPendingRecoveryForManualPause();
       audioSessionHandler?.cancelInterruptionResume();
+    } else {
+      _playbackIntentGeneration++;
+      _stopWakeLockTimer();
     }
     await _videoPlayerController?.pause();
-    if (!isInterrupt) _playIntent = false;
     playerStatus = .paused;
 
     // 主动暂停时让出音频焦点
@@ -1923,6 +2084,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _longPressSessionActive = true;
       _longPressTraceSession = sessionId;
       longPressStatus.value = true;
+      FrameTimingProbe.instance.start();
+      // 按下这一刻的原生状态是之后采样比较的基准；此时把上一轮的窗口收掉，
+      // 由本次长按请求重新开窗，事件序列就是「按下 → 切到高倍速 → 松手还原」。
+      _playbackRateTrace?.stop('longPressStart');
       HapticFeedback.lightImpact();
       _traceLongPressRate(
         'longPressStart',
@@ -1941,6 +2106,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
       final sessionId = ++_longPressGeneration;
       final restoreSpeed = _longPressBaseSpeed ?? _normalPlaybackSpeed;
+      _playbackRateTrace?.sample('release');
+      FrameTimingProbe.instance.stop('release');
       _longPressSessionActive = false;
       longPressStatus.value = val;
       _traceLongPressRate(
@@ -1956,6 +2123,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         sessionId: sessionId,
       );
       if (sessionId == _longPressGeneration) {
+        _playbackRateTrace?.sample('restoreDone');
+        _longPressTraceRequestId = null;
+        _longPressTraceSource = '';
         _longPressBaseSpeed = null;
         _longPressTargetSpeed = null;
         _longPressTraceSession = null;
@@ -1975,12 +2145,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
+    final action = playbackToggleActionFor(
+      isLive: isLive,
+      isCompleted: isCompleted,
+      isPlaying: videoPlayerController!.state.playing,
+    );
+    if (action == PlaybackToggleAction.pause) {
+      await pause();
+      return;
+    }
     if (!isLive && isCompleted) {
       await videoPlayerController!.seek(Duration.zero);
-      videoPlayerController!.play();
-    } else {
-      videoPlayerController!.playOrPause();
     }
+    await play();
   }
 
   final RxBool mountSeekBackwardButton = false.obs;
@@ -2195,6 +2372,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return null;
   }
 
+  /// 后台服务在媒体异常停流时用它区分“用户暂停”和“仍应恢复播放”。
+  /// 不能直接暴露可写状态，否则通知层会绕过播放器的音频焦点处理。
+  bool get wantsPlayback => _playIntent;
+
+  /// 只给手动暂停路径使用：在原生暂停回调前同步撤销播放意图，
+  /// 防止旧的异常恢复定时器或错误回调把刚暂停的播放器重新拉起。
+  void cancelPendingRecoveryForManualPause() {
+    _playbackIntentGeneration++;
+    _stopWakeLockTimer();
+    _playIntent = false;
+  }
+
   void setPlayRepeat(PlayRepeat type) {
     playRepeat = type;
     if (!tempPlayerConf) video.put(VideoBoxKey.playRepeat, type.index);
@@ -2242,6 +2431,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _rateCoordinatorDisposed = true;
+    _playbackRateTrace?.stop('disposed');
     _longPressGeneration++;
     _clearLongPressSession();
     final pendingRateRequest = _pendingRateRequest;
@@ -2252,6 +2442,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     _playerCount = 0;
     _playIntent = false;
+    _playbackIntentGeneration++;
     _streamRecoveryGeneration++;
     if (removeSafeArea) {
       showSystemBar();
@@ -2467,6 +2658,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         preservePlayCallBack: preservePlayCallBack,
       )) {
         setPlayCallBack(null);
+      }
+      if (_playerCount <= 1) {
+        videoPlayerServiceHandler?.shouldKeepAlive = null;
       }
 
       if (Platform.isAndroid && _playerCount <= 1) {

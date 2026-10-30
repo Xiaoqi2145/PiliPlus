@@ -39,6 +39,7 @@ import 'package:PiliPlus/pages/video/widgets/header_mixin.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService, ShutdownPanel;
 import 'package:PiliPlus/utils/accounts.dart';
@@ -811,6 +812,7 @@ class HeaderControlState extends State<HeaderControl>
   }) {
     final hwdec = player.getProperty('hwdec-current');
     final volume = player.getProperty('volume');
+    final diagnostics = readPlaybackDiagnostics(player.getProperty);
     showDialog(
       context: context,
       builder: (context) {
@@ -886,6 +888,15 @@ class HeaderControlState extends State<HeaderControl>
                       subtitle: Text(hwdec),
                       onTap: () => Utils.copyText('hwdec\n$hwdec'),
                     ),
+                    for (final entry in diagnostics.entries)
+                      ListTile(
+                        dense: true,
+                        title: Text(entry.key),
+                        subtitle: Text(entry.value),
+                        onTap: () => Utils.copyText(
+                          '${entry.key}\n${entry.value}',
+                        ),
+                      ),
                   ],
                 ),
               ),
