@@ -138,4 +138,78 @@ void main() {
       const Duration(minutes: 10),
     );
   });
+
+  group('notification seek controls', () {
+    late List<Duration> seeks;
+
+    setUp(() {
+      seeks = [];
+      handler.onSeek = (position) {
+        seeks.add(position);
+        return Future<void>.value();
+      };
+    });
+
+    test('rewind and fast-forward move by ten seconds', () async {
+      handler.onUpdateState(
+        PlayerStatus.playing,
+        false,
+        false,
+        position: const Duration(minutes: 30),
+        speed: 1,
+      );
+
+      await handler.rewind();
+      await handler.fastForward();
+
+      expect(seeks, [
+        const Duration(minutes: 29, seconds: 50),
+        const Duration(minutes: 30),
+      ]);
+      expect(
+        handler.playbackState.value.updatePosition,
+        const Duration(minutes: 30),
+      );
+    });
+
+    test('consecutive seeks use the newly requested position', () async {
+      handler.onUpdateState(
+        PlayerStatus.playing,
+        false,
+        false,
+        position: const Duration(minutes: 5),
+        speed: 1,
+      );
+
+      await handler.fastForward();
+      await handler.fastForward();
+
+      expect(seeks, [
+        const Duration(minutes: 5, seconds: 10),
+        const Duration(minutes: 5, seconds: 20),
+      ]);
+    });
+
+    test('seeks stay inside the media bounds', () async {
+      handler.onUpdateState(
+        PlayerStatus.playing,
+        false,
+        false,
+        position: Duration.zero,
+        speed: 1,
+      );
+      await handler.rewind();
+
+      handler.onUpdateState(
+        PlayerStatus.playing,
+        false,
+        false,
+        position: const Duration(hours: 1),
+        speed: 1,
+      );
+      await handler.fastForward();
+
+      expect(seeks, [Duration.zero, const Duration(hours: 1)]);
+    });
+  });
 }

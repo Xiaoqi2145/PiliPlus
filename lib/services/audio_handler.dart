@@ -174,9 +174,47 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) {
-    return onSeek?.call(position) ??
-        PlPlayerController.seekToIfExists(position, isSeek: false) ??
-        Future.syncValue(null);
+    final target = _clampSeekPosition(position);
+    final callback =
+        onSeek?.call(target) ??
+        PlPlayerController.seekToIfExists(target, isSeek: false);
+    // Media sessions extrapolate from updatePosition while playing. Publish
+    // the target immediately so repeated notification seeks start from the
+    // newly requested position instead of the pre-seek timestamp.
+    if (callback != null) {
+      playbackState.add(
+        playbackState.value.copyWith(updatePosition: target),
+      );
+    }
+    return callback ?? Future.syncValue(null);
+  }
+
+  @override
+  Future<void> fastForward() => _seekRelative(seekInterval);
+
+  @override
+  Future<void> rewind() => _seekRelative(-seekInterval);
+
+  static const seekInterval = Duration(seconds: 10);
+
+  Duration get _currentPlaybackPosition {
+    final state = playbackState.value;
+    final base = state.updatePosition;
+    if (!state.playing || state.speed <= 0) return base;
+    final elapsed = DateTime.now().difference(state.updateTime);
+    if (elapsed <= Duration.zero) return base;
+    return base + elapsed * state.speed;
+  }
+
+  Duration _clampSeekPosition(Duration position) {
+    if (position < Duration.zero) return Duration.zero;
+    final duration = mediaItem.value?.duration;
+    if (duration != null && position > duration) return duration;
+    return position;
+  }
+
+  Future<void> _seekRelative(Duration offset) {
+    return seek(_currentPlaybackPosition + offset);
   }
 
   // BaseAudioHandler implements these as no-ops, so without these overrides a
