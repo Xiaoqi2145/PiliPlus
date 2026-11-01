@@ -10,9 +10,10 @@ extension SelectableRegionStateExt on SelectableRegionState {
   void addLaunchMenuIfNeeded(
     List<ContextMenuButtonItem> buttonItems, {
     required int index,
+    String? selectedText,
   }) {
-    if (isUncollapsed) {
-      final isScheme = selectedText?.startsWith(_schemeRegex) == true;
+    if (selectedText != null && selectedText.isNotEmpty) {
+      final isScheme = selectedText.startsWith(_schemeRegex);
       buttonItems.insertOrAdd(
         index,
         ContextMenuButtonItem(
@@ -31,17 +32,11 @@ extension SelectableRegionStateExt on SelectableRegionState {
     }
   }
 
-  /// apply `lib/scripts/selectable_region.patch`
-  String? get selectedText => selectable?.getSelectedContent()?.plainText;
-
-  /// apply `lib/scripts/selectable_region.patch`
-  bool get isUncollapsed => selectionDelegate.value.status == .uncollapsed;
-
   void onMenuPressed(
     ValueChanged<String> callback, {
     ValueGetter<String?>? content,
   }) {
-    final text = content?.call() ?? selectedText;
+    final text = content?.call();
     hideAndClear();
     if (text != null && text.isNotEmpty) {
       callback(text);

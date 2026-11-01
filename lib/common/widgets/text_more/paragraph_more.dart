@@ -56,12 +56,29 @@ class RenderParagraphMore extends RenderParagraph {
     recognizer: _tapGestureRecognizer,
   );
   TextPainter? _morePainter;
+  late final TextPainter _layoutPainter = TextPainter(
+    textDirection: textDirection,
+    locale: locale,
+  );
+
+  void _syncLayoutPainter() {
+    _layoutPainter
+      ..text = text
+      ..textAlign = textAlign
+      ..textDirection = textDirection
+      ..textScaler = textScaler
+      ..maxLines = maxLines
+      ..locale = locale
+      ..strutStyle = strutStyle
+      ..textWidthBasis = textWidthBasis
+      ..textHeightBehavior = textHeightBehavior;
+  }
 
   bool didOverflowHeight = false;
 
   @override
   set textScaler(TextScaler value) {
-    if (textPainter.textScaler == value) {
+    if (super.textScaler == value) {
       return;
     }
     _morePainter
@@ -91,8 +108,10 @@ class RenderParagraphMore extends RenderParagraph {
   @override
   void performLayout() {
     super.performLayout();
+    _syncLayoutPainter();
+    _layoutPainter.layout(maxWidth: constraints.maxWidth);
 
-    if (didOverflowHeight = textPainter.didExceedMaxLines) {
+    if (didOverflowHeight = _layoutPainter.didExceedMaxLines) {
       if (_onShowMore != null) {
         _tapGestureRecognizer ??= TapGestureRecognizer()..onTap = _onShowMore;
       }
@@ -116,7 +135,7 @@ class RenderParagraphMore extends RenderParagraph {
     if (didOverflowHeight) {
       _morePainter?.paint(
         context.canvas,
-        offset + Offset(0, textPainter.height),
+        offset + Offset(0, size.height - _morePainter!.height),
       );
     }
   }
@@ -126,7 +145,7 @@ class RenderParagraphMore extends RenderParagraph {
     if (_tapGestureRecognizer != null) {
       if (_morePainter != null) {
         if (position.dx < _morePainter!.width) {
-          final height = textPainter.height;
+          final height = size.height - _morePainter!.height;
           if (position.dy > height &&
               position.dy < height + _morePainter!.height) {
             result.add(HitTestEntry(_morePainter!.text as TextSpan));
@@ -140,6 +159,7 @@ class RenderParagraphMore extends RenderParagraph {
 
   @override
   void dispose() {
+    _layoutPainter.dispose();
     _tapGestureRecognizer?.dispose();
     _tapGestureRecognizer = null;
     _morePainter?.dispose();

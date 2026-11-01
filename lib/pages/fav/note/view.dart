@@ -1,5 +1,6 @@
 import 'package:PiliPlus/pages/fav/note/child_view.dart';
 import 'package:PiliPlus/pages/fav/note/controller.dart';
+import 'package:PiliPlus/common/widgets/scroll_physics.dart' show tabBarView;
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -108,7 +109,7 @@ class _FavNotePageState extends State<FavNotePage>
           ],
         ),
         Expanded(
-          child: TabBarView(
+          child: tabBarView(
             controller: _tabController,
             physics: const NeverScrollableScrollPhysics(),
             children: const [

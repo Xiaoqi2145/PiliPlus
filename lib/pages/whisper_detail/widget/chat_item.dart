@@ -690,7 +690,6 @@ class ChatItem extends StatelessWidget {
             final url = emoji['url'];
             children.add(
               WidgetSpan(
-                rawText: matchStr,
                 child: emoteTooltipBuilder(
                   url: url,
                   emote: matchStr,
@@ -805,6 +804,7 @@ class ChatItem extends StatelessWidget {
           borderRadius: Style.mdRadius,
           child: CachedNetworkImage(
             width: maxWidth,
+            gaplessPlayback: true,
             memCacheWidth: maxWidth.cacheSize(context),
             imageUrl: ImageUtils.thumbnailUrl(content['pic_url']),
             placeholder: (_, _) => const SizedBox.shrink(),

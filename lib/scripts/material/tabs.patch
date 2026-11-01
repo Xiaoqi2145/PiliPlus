@@ -182,17 +182,8 @@ index 6f8fee0..203d992 100644
      this.dragStartBehavior = DragStartBehavior.start,
      this.viewportFraction = 1.0,
      this.clipBehavior = Clip.hardEdge,
-+    this.scrollDirection = Axis.horizontal,
-+    this.hitTestBehavior = HitTestBehavior.opaque,
-+    this.horizontalDragGestureRecognizer = HorizontalDragGestureRecognizer.new,
    });
  
-+  final Axis scrollDirection;
-+
-+  final HitTestBehavior hitTestBehavior;
-+
-+  final ValueGetter<HorizontalDragGestureRecognizer> horizontalDragGestureRecognizer;
-+
    /// This widget's selection and animation state.
    ///
    /// If [TabController] is not provided, then the value of [DefaultTabController.of]
@@ -200,9 +191,6 @@ index 6f8fee0..203d992 100644
          dragStartBehavior: widget.dragStartBehavior,
          clipBehavior: widget.clipBehavior,
          controller: _pageController,
-+        scrollDirection: widget.scrollDirection,
-+        hitTestBehavior: widget.hitTestBehavior,
-+        horizontalDragGestureRecognizer: widget.horizontalDragGestureRecognizer,
          physics: widget.physics == null
              ? const PageScrollPhysics().applyTo(const ClampingScrollPhysics())
              : const PageScrollPhysics().applyTo(widget.physics),

@@ -36,7 +36,6 @@ import 'package:PiliPlus/services/shutdown_timer_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
-import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
@@ -400,10 +399,13 @@ class AudioController extends GetxController
           return;
         }
         position.value = 0;
-        final audio = audios.findClosestTarget(
-          (e) => e.id <= cacheAudioQa,
-          (a, b) => a.id > b.id ? a : b,
-        );
+        final audio = audios
+            .where((e) => e.id <= cacheAudioQa)
+            .fold<DashItem?>(
+              null,
+              (best, item) => best == null || item.id > best.id ? item : best,
+            ) ??
+            audios.first;
         _onOpenMedia(
           VideoUtils.getCdnUrl(audio.playUrls),
           volume: volume,

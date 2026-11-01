@@ -5,7 +5,8 @@ Widget scMenuBuilder(
   SelectableRegionState state,
 ) {
   final buttonItems = state.contextMenuButtonItems;
-  if (state.isUncollapsed) {
+  final selectedText = SelectionText.selectedText;
+  if (selectedText != null && selectedText.isNotEmpty) {
     buttonItems
       ..insertOrAdd(
         3,
@@ -14,6 +15,7 @@ Widget scMenuBuilder(
           onPressed: () {
             state.onMenuPressed(
               (text) => PiliScheme.videoPush(null, text),
+              content: () => selectedText,
             );
           },
         ),
@@ -28,6 +30,7 @@ Widget scMenuBuilder(
                 '/searchResult',
                 parameters: {'keyword': text},
               ),
+              content: () => selectedText,
             );
           },
         ),

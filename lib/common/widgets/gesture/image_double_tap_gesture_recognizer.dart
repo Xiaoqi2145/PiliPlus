@@ -1,5 +1,4 @@
-import 'package:flutter/gestures.dart'
-    show DoubleTapGestureRecognizer, PointerUpEvent;
+import 'package:flutter/gestures.dart' show DoubleTapGestureRecognizer;
 
 class ImageDoubleTapGestureRecognizer extends DoubleTapGestureRecognizer {
   ImageDoubleTapGestureRecognizer({
@@ -10,9 +9,7 @@ class ImageDoubleTapGestureRecognizer extends DoubleTapGestureRecognizer {
 
   Duration timeStamp = .zero;
 
-  @override
-  void checkUp(int buttons, PointerUpEvent event) {
-    timeStamp = event.timeStamp;
-    super.checkUp(buttons, event);
+  void markDoubleTap() {
+    timeStamp = Duration(milliseconds: DateTime.now().millisecondsSinceEpoch);
   }
 }

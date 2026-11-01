@@ -1,4 +1,3 @@
-import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,14 +5,123 @@ import 'package:material_ui/material_ui.dart';
 Widget tabBarView({
   required List<Widget> children,
   TabController? controller,
-  HitTestBehavior hitTestBehavior = .opaque,
-}) => TabBarView(
+  ScrollPhysics? physics,
+}) => _ProjectTabBarView(
   controller: controller,
-  physics: tabBarScrollPhysics,
-  hitTestBehavior: hitTestBehavior,
-  horizontalDragGestureRecognizer: CustomHorizontalDragGestureRecognizer.new,
+  physics: physics ?? tabBarScrollPhysics,
   children: children,
 );
+
+class _ProjectTabBarView extends StatefulWidget {
+  const _ProjectTabBarView({
+    required this.children,
+    this.controller,
+    this.physics,
+  });
+
+  final List<Widget> children;
+  final TabController? controller;
+  final ScrollPhysics? physics;
+
+  @override
+  State<_ProjectTabBarView> createState() => _ProjectTabBarViewState();
+}
+
+class _ProjectTabBarViewState extends State<_ProjectTabBarView>
+    with SingleTickerProviderStateMixin {
+  late final TabController _fallbackController = TabController(
+    length: widget.children.length,
+    vsync: this,
+  );
+  PageController? _pageController;
+  int _currentIndex = 0;
+
+  TabController get _controller =>
+      widget.controller ?? DefaultTabController.maybeOf(context) ?? _fallbackController;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.controller != null) {
+      _attachController();
+    }
+  }
+
+  void _attachController() {
+    final controller = _controller;
+    _currentIndex = controller.index;
+    _pageController?.dispose();
+    _pageController = PageController(initialPage: _currentIndex);
+    controller.addListener(_onTabChanged);
+    controller.animation?.addListener(_onAnimationTick);
+  }
+
+  void _detachController() {
+    final controller = _controller;
+    controller.removeListener(_onTabChanged);
+    controller.animation?.removeListener(_onAnimationTick);
+  }
+
+  void _onTabChanged() {
+    final controller = _controller;
+    if (controller.index != _currentIndex) {
+      _currentIndex = controller.index;
+      if (!controller.indexIsChanging) {
+        _pageController?.jumpToPage(_currentIndex);
+      }
+    }
+  }
+
+  void _onAnimationTick() {
+    final controller = _controller;
+    if (!controller.indexIsChanging || _pageController?.hasClients != true) {
+      return;
+    }
+    final animation = controller.animation;
+    if (animation == null) return;
+    final from = controller.previousIndex;
+    final to = controller.index;
+    final value = from + (to - from) * animation.value;
+    _pageController!.position.correctPixels(
+      value * _pageController!.position.viewportDimension,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProjectTabBarView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.children.length != widget.children.length) {
+      _detachController();
+      if (widget.controller != null) {
+        _attachController();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachController();
+    _pageController?.dispose();
+    _fallbackController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.controller == null) {
+      return PageView(
+        physics: widget.physics,
+        children: widget.children,
+      );
+    }
+    return PageView(
+      controller: _pageController,
+      physics: widget.physics,
+      children: widget.children,
+    );
+  }
+}
 
 SpringDescription kSpringDescription = _customSpringDescription();
 

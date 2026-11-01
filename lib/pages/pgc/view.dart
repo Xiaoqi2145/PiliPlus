@@ -155,7 +155,7 @@ class _PgcPageState extends State<PgcPage> with AutomaticKeepAliveClientMixin {
                         ],
                       ),
                       Expanded(
-                        child: TabBarView(
+                        child: tabBarView(
                           physics: const NeverScrollableScrollPhysics(),
                           children: response.map((item) {
                             final episodes = item.episodes;

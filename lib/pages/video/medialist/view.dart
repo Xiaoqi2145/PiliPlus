@@ -63,7 +63,7 @@ class _MediaListPanelState extends State<MediaListPanel>
   }
 
   @override
-  Widget buildPage(ThemeData theme) {
+  Widget buildPage() {
     return Material(
       color: theme.colorScheme.surface,
       child: Column(
@@ -107,14 +107,15 @@ class _MediaListPanelState extends State<MediaListPanel>
               ],
             ),
           ),
-          Expanded(child: enableSlide ? slideList(theme) : buildList(theme)),
+          Expanded(child: enableSlide ? slideList() : buildList()),
         ],
       ),
     );
   }
 
   @override
-  Widget buildList(ThemeData theme) {
+  Widget buildList() {
+    final theme = Theme.of(context);
     return widget.loadPrevious != null
         ? refreshIndicator(
             onRefresh: widget.loadPrevious!,
@@ -168,7 +169,7 @@ class _MediaListPanelState extends State<MediaListPanel>
                 itemBuilder: (context, index) {
                   final item = widget.mediaList[index];
                   final isCurr = item.bvid == widget.bvid;
-                  return _buildItem(theme, index, item, isCurr, showDelBtn);
+                  return _buildItem(index, item, isCurr, showDelBtn);
                 },
               ),
             ),
@@ -179,7 +180,6 @@ class _MediaListPanelState extends State<MediaListPanel>
   }
 
   Widget _buildItem(
-    ThemeData theme,
     int index,
     MediaListItemModel item,
     bool isCurr,

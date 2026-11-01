@@ -153,7 +153,9 @@ class _GalleryViewerState extends State<GalleryViewer>
       _tapGestureRecognizer.onSecondaryTapUp = _showDesktopMenu;
     }
     _doubleTapGestureRecognizer = ImageDoubleTapGestureRecognizer()
-      ..onDoubleTap = () {}
+      ..onDoubleTap = () {
+        _doubleTapGestureRecognizer.markDoubleTap();
+      }
       ..gestureSettings = gestureSettings;
     _horizontalDragGestureRecognizer = ImageHorizontalDragGestureRecognizer();
     _longPressGestureRecognizer = LongPressGestureRecognizer()
@@ -345,8 +347,6 @@ class _GalleryViewerState extends State<GalleryViewer>
                   ),
                   itemCount: widget.sources.length,
                   itemBuilder: _itemBuilder,
-                  horizontalDragGestureRecognizer:
-                      horizontalDragGestureRecognizer,
                 ),
               );
             },

@@ -24,10 +24,15 @@ class SelectionText extends StatelessWidget {
   final TextAlign? textAlign;
   final SelectableRegionContextMenuBuilder? contextMenuBuilder;
 
+  static String? _selectedText;
+  static String? get selectedText => _selectedText;
+
   @override
   Widget build(BuildContext context) {
     return SelectionArea(
-      contextMenuBuilder: contextMenuBuilder,
+      onSelectionChanged: (content) => _selectedText = content?.plainText,
+      contextMenuBuilder: (context, state) =>
+          (contextMenuBuilder ?? openUrlMenuBuilder)(context, state),
       child: Text.rich(
         style: style,
         textAlign: textAlign,
@@ -42,7 +47,11 @@ class SelectionText extends StatelessWidget {
 
 Widget openUrlMenuBuilder(_, SelectableRegionState state) {
   final buttonItems = state.contextMenuButtonItems;
-  state.addLaunchMenuIfNeeded(buttonItems, index: 3);
+  state.addLaunchMenuIfNeeded(
+    buttonItems,
+    index: 3,
+      selectedText: SelectionText.selectedText,
+  );
   return AdaptiveTextSelectionToolbar.buttonItems(
     buttonItems: buttonItems,
     anchors: state.contextMenuAnchors,
