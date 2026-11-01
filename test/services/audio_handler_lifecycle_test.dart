@@ -132,6 +132,43 @@ void main() {
     expect(handler.playbackState.value.playing, isFalse);
   });
 
+  test('manual pause publishes immediately', () {
+    handler.onUpdateState(
+      PlayerStatus.playing,
+      false,
+      false,
+      position: const Duration(minutes: 30),
+      speed: 1,
+    );
+    final before = handler.playbackState.value;
+
+    handler.pause();
+
+    expect(handler.playbackState.value, isNot(same(before)));
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.ready,
+    );
+    expect(handler.playbackState.value.playing, isFalse);
+  });
+
+  test('media session restore keeps the latest position', () {
+    handler.restoreMediaSession(
+      position: const Duration(minutes: 42, seconds: 7),
+      speed: 1.5,
+      playing: true,
+      buffering: false,
+    );
+
+    expect(handler.mediaItem.value?.id, '1test');
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(minutes: 42, seconds: 7),
+    );
+    expect(handler.playbackState.value.playing, isTrue);
+    expect(handler.playbackState.value.speed, 1.5);
+  });
+
   test('background retry window is bounded', () {
     expect(
       VideoPlayerServiceHandler.backgroundRetryWindow,

@@ -497,6 +497,16 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final isResume = state == .resumed;
     final ctr = videoDetailController.plPlayerController..visible = isResume;
     if (isResume) {
+      if (videoPlayerServiceHandler case final handler?) {
+        handler.restoreMediaSession(
+          position: Duration(
+            milliseconds: ctr.positionInMilliseconds,
+          ),
+          speed: ctr.playbackSpeed,
+          playing: ctr.playerStatus.isPlaying,
+          buffering: ctr.isBuffering.value,
+        );
+      }
       if (!ctr.showDanmaku) {
         introController.startTimer();
         ctr.showDanmaku = true;

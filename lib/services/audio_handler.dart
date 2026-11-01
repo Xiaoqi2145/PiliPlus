@@ -71,6 +71,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   bool _recoveryPending = false;
   bool _playRequested = false;
   Timer? _backgroundRetryTimer;
+  Duration _lastPublishedPosition = Duration.zero;
+  DateTime _lastPublishedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   static const _kBackgroundRetryWindow = Duration(minutes: 10);
 
@@ -110,9 +112,6 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _playRequested = false;
     _userPaused = true;
     _interrupted = false;
-    _transitionGeneration++;
-    _transitionTimer?.cancel();
-    _transitionTimer = null;
     _publishPaused();
     return onPause?.call() ??
         PlPlayerController.pauseIfExists() ??
@@ -125,14 +124,45 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _playRequested = true;
     _userPaused = true;
     _interrupted = true;
-    _transitionGeneration++;
-    _transitionTimer?.cancel();
-    _transitionTimer = null;
     _publishPaused();
   }
 
   void clearInterruption() {
     _interrupted = false;
+  }
+
+  /// Replay the current media session after Android has reclaimed and recreated
+  /// the foreground service. Media metadata and playback state live in this
+  /// handler, so the notification cannot come back by itself.
+  void restoreMediaSession({
+    required Duration position,
+    required double speed,
+    required bool playing,
+    required bool buffering,
+  }) {
+    if (!enableBackgroundPlay || _item.isEmpty) return;
+    final item = _item.last;
+    setMediaItem(item);
+    _userPaused = !playing;
+    _interrupted = false;
+    _isTransitioning = false;
+    _recoveryPending = false;
+    _playRequested = playing;
+    _lastConfig = null;
+    _lastPublishedPosition = position;
+    _lastPublishedAt = DateTime.now();
+    final isPaused = !playing && !buffering;
+    _updateState(
+      isPaused
+          ? AudioProcessingState.ready
+          : buffering
+          ? AudioProcessingState.buffering
+          : AudioProcessingState.ready,
+      !isPaused,
+      item.isLive ?? false,
+      position: position,
+      speed: speed,
+    );
   }
 
   void _publishPaused() {
@@ -146,9 +176,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _recoveryPending = false;
     _interrupted = false;
     _lastConfig = null;
+    final position = playbackState.value.position;
     playbackState.add(
       playbackState.value.copyWith(
         processingState: AudioProcessingState.ready,
+        updatePosition: position,
         playing: false,
       ),
     );
@@ -277,14 +309,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     }
 
     if (onPlay != null && debugLabel == 'onVideoPaused' && !_shouldKeepAlive) {
-      // video_page 会晚于平台暂停回调注册 onPlay。这里仍要收敛到暂停，
-      // 否则首次暂停会让通知图标一直显示为“暂停中”。
-      _pauseTimer?.cancel();
-      _pauseTimer = Timer(const Duration(milliseconds: 300), () {
-        if (!_isTransitioning && !_shouldKeepAlive && _userPaused) {
-          _publishPaused();
-        }
-      });
+      _publishPaused();
       return;
     }
 
@@ -377,6 +402,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     required Duration position,
     required double speed,
   }) {
+    _lastPublishedPosition = position;
+    _lastPublishedAt = DateTime.now();
     playbackState.add(
       playbackState.value.copyWith(
         processingState: state,
@@ -428,6 +455,46 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         playing,
       );
     }
+  }
+
+  /// Android media sessions extrapolate the seek bar from updatePosition and
+  /// updateTime. Long-running background playback must periodically replace
+  /// that anchor with the native position, otherwise a recreated notification
+  /// can resume from a stale point.
+  void syncPosition(Duration position) {
+    if (!enableBackgroundPlay || !playbackState.value.playing) return;
+    final state = playbackState.value;
+    if (state.processingState == AudioProcessingState.buffering) return;
+    final elapsed = DateTime.now().difference(_lastPublishedAt);
+    final expected =
+        _lastPublishedPosition +
+        Duration(
+          milliseconds: (elapsed.inMilliseconds * state.speed).round(),
+        );
+    if ((position - expected).abs() < const Duration(milliseconds: 750)) {
+      return;
+    }
+    _lastPublishedPosition = position;
+    _lastPublishedAt = DateTime.now();
+    playbackState.add(
+      PlaybackState(
+        processingState: state.processingState,
+        playing: state.playing,
+        controls: state.controls,
+        androidCompactActionIndices: state.androidCompactActionIndices,
+        systemActions: state.systemActions,
+        updatePosition: position,
+        bufferedPosition: state.bufferedPosition,
+        speed: state.speed,
+        updateTime: _lastPublishedAt,
+        errorCode: state.errorCode,
+        errorMessage: state.errorMessage,
+        repeatMode: state.repeatMode,
+        shuffleMode: state.shuffleMode,
+        captioningEnabled: state.captioningEnabled,
+        queueIndex: state.queueIndex,
+      ),
+    );
   }
 
   /// Keep the notification/foreground service active while the next media

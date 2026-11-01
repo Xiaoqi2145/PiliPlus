@@ -1265,12 +1265,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       /// position
       stream.position.listen((Duration position) {
         final posInSeconds = position.inSeconds;
+        videoPlayerServiceHandler?.syncPosition(position);
 
         if (posInSeconds != this.position.value) {
-          if (posInSeconds == 0 && playerStatus.isPlaying) {
-            _updatePlaybackState(position: position);
-          }
-
           this.position.value = posInSeconds;
 
           makeHeartBeat(posInSeconds);
@@ -1939,6 +1936,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     await _videoPlayerController?.pause();
     playerStatus = .paused;
+    if (notify) {
+      _updatePlaybackState(
+        position: positionInMilliseconds > 0
+            ? Duration(milliseconds: positionInMilliseconds)
+            : null,
+      );
+    }
 
     // 主动暂停时让出音频焦点
     if (!isInterrupt) {
