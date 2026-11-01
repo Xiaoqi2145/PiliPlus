@@ -95,7 +95,6 @@ TextSpan? richNode(
             }
             spanChildren.add(
               WidgetSpan(
-                rawText: i.origText,
                 child: child,
               ),
             );

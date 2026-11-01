@@ -8,30 +8,6 @@ class CenteredSliverConstrainedCrossAxis extends SliverConstrainedCrossAxis {
     required super.maxExtent,
     required super.sliver,
   });
-
-  @override
-  Widget build(BuildContext context) {
-    return SliverZeroFlexParentDataWidget(
-      sliver: _CenteredSliverConstrainedCrossAxis(
-        maxExtent: maxExtent,
-        sliver: sliver,
-      ),
-    );
-  }
-}
-
-class _CenteredSliverConstrainedCrossAxis extends SliverConstrainedCrossAxis_ {
-  const _CenteredSliverConstrainedCrossAxis({
-    required super.maxExtent,
-    required super.sliver,
-  });
-
-  @override
-  CenteredRenderSliverConstrainedCrossAxis createRenderObject(
-    BuildContext context,
-  ) {
-    return CenteredRenderSliverConstrainedCrossAxis(maxExtent: maxExtent);
-  }
 }
 
 class CenteredRenderSliverConstrainedCrossAxis

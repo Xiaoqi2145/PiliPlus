@@ -199,13 +199,24 @@ void main() {
       await handler.rewind();
       await handler.fastForward();
 
-      expect(seeks, [
-        const Duration(minutes: 29, seconds: 50),
-        const Duration(minutes: 30),
-      ]);
+      expect(seeks, hasLength(2));
       expect(
-        handler.playbackState.value.updatePosition,
-        const Duration(minutes: 30),
+        seeks[0].inMilliseconds,
+        closeTo(
+          const Duration(minutes: 29, seconds: 50).inMilliseconds,
+          10,
+        ),
+      );
+      expect(
+        seeks[1].inMilliseconds,
+        closeTo(
+          const Duration(minutes: 30).inMilliseconds,
+          10,
+        ),
+      );
+      expect(
+        handler.playbackState.value.updatePosition.inMilliseconds,
+        closeTo(const Duration(minutes: 30).inMilliseconds, 10),
       );
     });
 

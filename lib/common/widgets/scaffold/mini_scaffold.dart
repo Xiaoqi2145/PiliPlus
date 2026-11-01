@@ -189,12 +189,11 @@ class _StandardBottomSheet extends StandardBottomSheet {
   final double dragHeight;
 
   @override
-  StandardBottomSheetState<_StandardBottomSheet> createState() =>
-      _StandardBottomSheetState();
+  StandardBottomSheetState createState() => _StandardBottomSheetState();
 }
 
 class _StandardBottomSheetState
-    extends StandardBottomSheetState<_StandardBottomSheet> {
+    extends StandardBottomSheetState {
   @override
   Widget build(BuildContext context) {
     final child = BottomSheet_(
@@ -205,7 +204,7 @@ class _StandardBottomSheetState
       onClosing: widget.onClosing!,
       builder: widget.builder,
       constraints: widget.constraints,
-      dragHeight: widget.dragHeight,
+      dragHeight: kBottomSheetDragHeight,
     );
     if (widget.enableDrag) {
       return AnimatedBuilder(

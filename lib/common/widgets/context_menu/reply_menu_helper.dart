@@ -6,6 +6,7 @@ void showReplyCopyDialog(
   Map<String, Emote> emotes,
 ) {
   bool showEmote = false;
+  String? selectedText;
   showDialog(
     context: context,
     builder: (context) => Dialog(
@@ -13,6 +14,8 @@ void showReplyCopyDialog(
       child: Padding(
         padding: const .symmetric(horizontal: 20, vertical: 16),
         child: SelectionArea(
+          onSelectionChanged: (content) =>
+              selectedText = content?.plainText,
           contextMenuBuilder: (_, state) {
             final buttonItems = state.contextMenuButtonItems;
             if (emotes.isNotEmpty) {
@@ -29,11 +32,11 @@ void showReplyCopyDialog(
               );
             }
             state.addLaunchMenuIfNeeded(buttonItems, index: 4);
-            if (state.isUncollapsed) {
+            if (selectedText != null && selectedText!.isNotEmpty) {
               buttonItems.add(
                 ContextMenuButtonItem(
                   onPressed: () {
-                    String text = RegExp.escape(state.selectedText!);
+                    String text = RegExp.escape(selectedText!);
                     if (ReplyGrpc.enableFilter) text = '|$text';
 
                     showConfirmDialog(

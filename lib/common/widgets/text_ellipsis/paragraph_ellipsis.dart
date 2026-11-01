@@ -32,11 +32,28 @@ class RenderParagraphEllipsis extends RenderParagraph {
   });
 
   TextPainter? _ellipsisPainter;
+  late final TextPainter _layoutPainter = TextPainter(
+    textDirection: textDirection,
+    locale: locale,
+  );
+
+  void _syncLayoutPainter() {
+    _layoutPainter
+      ..text = text
+      ..textAlign = textAlign
+      ..textDirection = textDirection
+      ..textScaler = textScaler
+      ..maxLines = maxLines
+      ..locale = locale
+      ..strutStyle = strutStyle
+      ..textWidthBasis = textWidthBasis
+      ..textHeightBehavior = textHeightBehavior;
+  }
 
   TextSpan _getTextSpan([TextStyle? style]) {
     return TextSpan(
       text: _kEllipsis,
-      style: style ?? textPainter.text?.style,
+      style: style ?? text.style,
     );
   }
 
@@ -59,7 +76,7 @@ class RenderParagraphEllipsis extends RenderParagraph {
 
   @override
   set textScaler(TextScaler value) {
-    if (textPainter.textScaler == value) {
+    if (super.textScaler == value) {
       return;
     }
     _ellipsisPainter
@@ -83,13 +100,18 @@ class RenderParagraphEllipsis extends RenderParagraph {
       }
     }
     super.text = value;
+    _layoutPainter.text = value;
   }
 
   @override
   void performLayout() {
     super.performLayout();
-    if (textPainter.didExceedMaxLines &&
-        textPainter.layoutCache?.lineMetrics.last.width == 0.0) {
+    _syncLayoutPainter();
+    _layoutPainter.layout(maxWidth: constraints.maxWidth);
+    final lines = _layoutPainter.computeLineMetrics();
+    if (_layoutPainter.didExceedMaxLines &&
+        lines.isNotEmpty &&
+        lines.last.width == 0.0) {
       _initEllipsisPainterIfNeeded();
     } else {
       _disposeEllipsis();
@@ -102,13 +124,14 @@ class RenderParagraphEllipsis extends RenderParagraph {
     if (_ellipsisPainter != null) {
       _ellipsisPainter!.paint(
         context.canvas,
-        offset + Offset(0, textPainter.height - _ellipsisPainter!.height),
+        offset + Offset(0, size.height - _ellipsisPainter!.height),
       );
     }
   }
 
   @override
   void dispose() {
+    _layoutPainter.dispose();
     _disposeEllipsis();
     super.dispose();
   }

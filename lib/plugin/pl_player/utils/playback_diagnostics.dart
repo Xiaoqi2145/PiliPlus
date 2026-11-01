@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 /// Read native values independently: audio-only playback and some VOs do not
@@ -60,6 +61,53 @@ String _readProperty(String Function(String) readProperty, String name) {
   } catch (_) {
     return 'unavailable';
   }
+}
+
+/// Estimate the texture and compositor bandwidth required by a video source.
+/// This is intentionally pure so the diagnostic thresholds can be tested.
+Map<String, Object> estimateCompositorLoad({
+  required int sourceWidth,
+  required int sourceHeight,
+  required int displayWidth,
+  required int displayHeight,
+  required double frameRate,
+  required double speed,
+  double? rasterAverageMs,
+  double? refreshHz,
+}) {
+  final texturePixels = sourceWidth * sourceHeight;
+  final displayPixels = displayWidth * displayHeight;
+  final sourceFrameRateAfterSpeed = frameRate * speed;
+  final textureWritesPerSecond = sourceFrameRateAfterSpeed;
+  final textureMegaPixelsPerSecond =
+      texturePixels * textureWritesPerSecond / 1000000;
+  final result = <String, Object>{
+    'texturePixels': texturePixels,
+    'displayPixels': displayPixels,
+    'sourceFrameRateAfterSpeed': _rounded(sourceFrameRateAfterSpeed, 3),
+    'textureWritesPerSecond': _rounded(textureWritesPerSecond, 3),
+    'textureMegaPixelsPerSecond': _rounded(textureMegaPixelsPerSecond, 3),
+  };
+  if (displayPixels > 0) {
+    result['textureToDisplayPixelRatio'] = _rounded(
+      texturePixels / displayPixels,
+      3,
+    );
+  }
+  if (rasterAverageMs != null && refreshHz != null && refreshHz > 0) {
+    final rasterBudgetMs = 1000 / refreshHz;
+    result['rasterBudgetMs'] = _rounded(rasterBudgetMs, 3);
+    result['rasterBudgetUtilization'] = _rounded(
+      rasterAverageMs / rasterBudgetMs,
+      2,
+    );
+  }
+  return result;
+}
+
+double _rounded(double value, int digits) {
+  final factor = math.pow(10, digits).toDouble();
+  return (value * factor).round() / factor;
 }
 
 /// Wall-clock sampling continues even if media position stops advancing, and
