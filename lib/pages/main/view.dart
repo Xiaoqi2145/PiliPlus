@@ -75,7 +75,9 @@ class _MainAppState extends PopScopeState<MainApp>
       }
     }
     if (!_mainController.useSideBar) {
-      _mainController.useBottomNav = MediaQuery.sizeOf(context).isPortrait;
+      _mainController.useBottomNav =
+          !(context.isTablet && _mainController.optTabletNav) &&
+          MediaQuery.sizeOf(context).isPortrait;
     }
   }
 
@@ -254,6 +256,7 @@ class _MainAppState extends PopScopeState<MainApp>
                 ),
                 child: NavigationDrawer(
                   /// apply `lib/scripts/navigation_drawer.patch`
+                  flex: 5,
                   backgroundColor: Colors.transparent,
                   onDestinationSelected: _mainController.setIndex,
                   selectedIndex: _mainController.selectedIndex.value,
