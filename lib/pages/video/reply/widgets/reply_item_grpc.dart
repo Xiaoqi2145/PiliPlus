@@ -61,7 +61,7 @@ import 'package:protobuf/protobuf.dart';
 
 part 'package:PiliPlus/common/widgets/context_menu/reply_menu_helper.dart';
 
-class ReplyItemGrpc extends StatelessWidget {
+class ReplyItemGrpc extends StatefulWidget {
   const ReplyItemGrpc({
     super.key,
     required this.replyItem,
@@ -98,6 +98,16 @@ class ReplyItemGrpc extends StatelessWidget {
   static int? replyLengthLimit = Pref.replyLengthLimit;
 
   @override
+  State<ReplyItemGrpc> createState() => _ReplyItemGrpcState();
+}
+
+class _ReplyItemGrpcState extends State<ReplyItemGrpc> {
+  bool _isExpanded = false;
+
+  ReplyInfo get replyItem => widget.replyItem;
+  int get replyLevel => widget.replyLevel;
+
+  @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
 
@@ -112,7 +122,7 @@ class ReplyItemGrpc extends StatelessWidget {
         return morePanel(
           context: context,
           item: replyItem,
-          onDelete: () => onDelete?.call(replyItem, null),
+          onDelete: () => widget.onDelete?.call(replyItem, null),
           isSubReply: false,
         );
       },
@@ -122,7 +132,7 @@ class ReplyItemGrpc extends StatelessWidget {
       padding: const .fromLTRB(12, 14, 8, 5),
       child: _buildContent(context, colorScheme),
     );
-    if (needDivider) {
+    if (widget.needDivider) {
       child = Column(
         mainAxisSize: .min,
         children: [
@@ -139,7 +149,7 @@ class ReplyItemGrpc extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: () => replyReply?.call(replyItem, null),
+        onTap: () => widget.replyReply?.call(replyItem, null),
         onLongPress: showMore,
         onSecondaryTap: PlatformUtils.isMobile ? null : showMore,
         child: child,
@@ -195,7 +205,7 @@ class ReplyItemGrpc extends StatelessWidget {
                       isSeniorMember: member.isSeniorMember == 1,
                       height: 11,
                     ),
-                    if (replyItem.mid == upMid)
+                    if (replyItem.mid == widget.upMid)
                       const PBadge(
                         text: 'UP',
                         size: .small,
@@ -339,7 +349,14 @@ class ReplyItemGrpc extends StatelessWidget {
           child: TextMore.rich(
             primary: colorScheme.primary,
             style: const TextStyle(height: 1.75, fontSize: 14),
-            maxLines: replyLevel == 1 ? replyLengthLimit : null,
+            maxLines: replyLevel == 1
+                ? _isExpanded
+                      ? null
+                      : ReplyItemGrpc.replyLengthLimit
+                : null,
+            onShowMore: replyLevel == 1 && !_isExpanded
+                ? () => setState(() => _isExpanded = true)
+                : null,
             TextSpan(
               children: [
                 if (replyControl.isUpTop) ...[
@@ -381,11 +398,23 @@ class ReplyItemGrpc extends StatelessWidget {
                     ),
                   )
                   .toList(),
-              onViewImage: onViewImage,
+              onViewImage: widget.onViewImage,
             ),
           ),
           const SizedBox(height: 4),
         ],
+        if (replyLevel == 1 && _isExpanded)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _isExpanded = false),
+            child: Padding(
+              padding: padding.copyWith(top: 4),
+              child: Text(
+                '收起',
+                style: TextStyle(color: colorScheme.primary),
+              ),
+            ),
+          ),
         if (replyLevel != 0) ...[
           const SizedBox(height: 4),
           buttonAction(context, colorScheme, replyControl),
@@ -484,11 +513,13 @@ class ReplyItemGrpc extends StatelessWidget {
     );
 
     Widget? dialogBtn;
-    if (replyLevel == 2 && needDivider && replyItem.id != replyItem.dialog) {
+    if (replyLevel == 2 &&
+        widget.needDivider &&
+        replyItem.id != replyItem.dialog) {
       dialogBtn = SizedBox(
         height: 32,
         child: TextButton(
-          onPressed: showDialogue,
+          onPressed: widget.showDialogue,
           style: buttonStyle,
           child: Text('查看对话', style: textStyle),
         ),
@@ -497,7 +528,7 @@ class ReplyItemGrpc extends StatelessWidget {
       dialogBtn = SizedBox(
         height: 32,
         child: TextButton(
-          onPressed: jumpToDialogue,
+          onPressed: widget.jumpToDialogue,
           style: buttonStyle,
           child: Text('跳转回复', style: textStyle),
         ),
@@ -512,7 +543,7 @@ class ReplyItemGrpc extends StatelessWidget {
             style: buttonStyle,
             onPressed: () {
               feedBack();
-              onReply?.call(replyItem);
+              widget.onReply?.call(replyItem);
             },
             child: Row(
               spacing: 3,
@@ -601,15 +632,17 @@ class ReplyItemGrpc extends StatelessWidget {
                     return morePanel(
                       context: context,
                       item: childReply,
-                      onDelete: () => onDelete?.call(replyItem, index),
+                      onDelete: () => widget.onDelete?.call(replyItem, index),
                       isSubReply: true,
                     );
                   },
                 );
                 return InkWell(
                   borderRadius: borderRadius,
-                  onTap: () =>
-                      replyReply?.call(replyItem, childReply.id.toInt()),
+                  onTap: () => widget.replyReply?.call(
+                    replyItem,
+                    childReply.id.toInt(),
+                  ),
                   onLongPress: showMore,
                   onSecondaryTap: PlatformUtils.isMobile ? null : showMore,
                   child: Padding(
@@ -635,7 +668,7 @@ class ReplyItemGrpc extends StatelessWidget {
                                 );
                               },
                           ),
-                          if (childReply.mid == upMid) ...[
+                          if (childReply.mid == widget.upMid) ...[
                             const TextSpan(text: ' '),
                             const WidgetSpan(
                               alignment: .middle,
@@ -651,7 +684,7 @@ class ReplyItemGrpc extends StatelessWidget {
                           ],
                           if (childReply.root == childReply.parent)
                             const TextSpan(text: ': ')
-                          else if (childReply.mid != upMid)
+                          else if (childReply.mid != widget.upMid)
                             const TextSpan(text: ' '),
                           _buildMessage(
                             context,
@@ -667,7 +700,7 @@ class ReplyItemGrpc extends StatelessWidget {
               }),
             if (extraRow)
               InkWell(
-                onTap: () => replyReply?.call(replyItem, null),
+                onTap: () => widget.replyReply?.call(replyItem, null),
                 borderRadius: length == 1
                     ? const .all(.circular(6))
                     : const .vertical(bottom: .circular(6)),
@@ -737,7 +770,7 @@ class ReplyItemGrpc extends StatelessWidget {
     }
 
     void addUrl(String matchStr, Url url, {bool addPlainText = false}) {
-      if (url.extra.isWordSearch && !enableWordRe) {
+      if (url.extra.isWordSearch && !ReplyItemGrpc.enableWordRe) {
         if (addPlainText) {
           addPlainTextSpan(matchStr);
         }
@@ -853,7 +886,7 @@ class ReplyItemGrpc extends StatelessWidget {
                     Get.toNamed('/member?mid=${content.atNameToMid[name]}'),
             ),
           );
-        } else if (_voteRegExp.hasMatch(matchStr)) {
+        } else if (ReplyItemGrpc._voteRegExp.hasMatch(matchStr)) {
           spanChildren.add(
             TextSpan(
               text: '投票: ${content.vote.title}',
@@ -863,12 +896,12 @@ class ReplyItemGrpc extends StatelessWidget {
                     showVoteDialog(context, content.vote.id.toInt()),
             ),
           );
-        } else if (_timeRegExp.hasMatch(matchStr)) {
+        } else if (ReplyItemGrpc._timeRegExp.hasMatch(matchStr)) {
           matchStr = matchStr.replaceAll('：', ':');
           bool isValid = false;
           try {
             final ctr = Get.find<VideoDetailController>(
-              tag: getTag?.call() ?? Get.arguments['heroTag'],
+              tag: widget.getTag?.call() ?? Get.arguments['heroTag'],
             );
             isValid =
                 DurationUtils.parseDuration(matchStr) * 1000 <=
@@ -1072,7 +1105,7 @@ class ReplyItemGrpc extends StatelessWidget {
               ),
             ),
           ],
-          if (ownerMid == upMid || ownerMid == item.member.mid)
+          if (ownerMid == widget.upMid || ownerMid == item.member.mid)
             ListTile(
               onTap: () async {
                 Get.back();
@@ -1190,11 +1223,11 @@ class ReplyItemGrpc extends StatelessWidget {
               leading: Icon(Icons.error_outline, color: errorColor, size: 19),
               title: Text('举报', style: style.copyWith(color: errorColor)),
             ),
-          if (replyLevel == 1 && !isSubReply && ownerMid == upMid)
+          if (replyLevel == 1 && !isSubReply && ownerMid == widget.upMid)
             ListTile(
               onTap: () {
                 Get.back();
-                onToggleTop?.call(item);
+                widget.onToggleTop?.call(item);
               },
               minLeadingWidth: 0,
               leading: const Icon(Icons.vertical_align_top, size: 19),
@@ -1224,7 +1257,7 @@ class ReplyItemGrpc extends StatelessWidget {
           ListTile(
             onTap: () {
               Get.back();
-              SavePanel.toSavePanel(upMid: upMid, item: item);
+              SavePanel.toSavePanel(upMid: widget.upMid, item: item);
             },
             minLeadingWidth: 0,
             leading: const Icon(Icons.save_alt, size: 19),
@@ -1234,7 +1267,7 @@ class ReplyItemGrpc extends StatelessWidget {
             ListTile(
               onTap: () {
                 Get.back();
-                onCheckReply?.call(item);
+                widget.onCheckReply?.call(item);
               },
               minLeadingWidth: 0,
               leading: const Icon(CustomIcons.shield_reply, size: 19),
