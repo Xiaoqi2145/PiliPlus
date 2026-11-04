@@ -1319,15 +1319,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }),
       stream.buffering.listen((bool buffering) {
-        isBuffering.value = buffering;
+        final blockingBuffer = isBlockingBufferState(
+          buffering: buffering,
+          pausedForCache: _getPlayerProperty('paused-for-cache'),
+          demuxerCacheDuration: _getPlayerProperty('demuxer-cache-duration'),
+        );
+        isBuffering.value = blockingBuffer;
         if (_longPressTraceSession != null) {
-          _traceLongPressRate(buffering ? 'bufferingStart' : 'bufferingEnd');
+          _traceLongPressRate(
+            blockingBuffer ? 'bufferingStart' : 'bufferingEnd',
+          );
         }
         // 过渡态（beginTransition/extendTransition/endTransition）的暂停防抖
         // 已收敛到 audio_handler 的 onUpdateState，这里只负责发布。
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
-          if (!buffering &&
+          if (!blockingBuffer &&
               _shouldRecoverStreamInterruption &&
               !player.state.playing &&
               !player.state.completed) {

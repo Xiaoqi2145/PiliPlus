@@ -110,6 +110,25 @@ double _rounded(double value, int digits) {
   return (value * factor).round() / factor;
 }
 
+/// mpv exposes both `paused-for-cache` and `core-idle` through media_kit's
+/// `stream.buffering`. `core-idle` also fires for short decoder/renderer gaps,
+/// so treating every buffering event as an underrun blanks an otherwise healthy
+/// video. Only an actual cache pause needs the blocking indicator: keep both
+/// input states so a false `paused-for-cache` value can never hide a fresh
+/// core-idle transition.
+bool isBlockingBufferState({
+  required bool buffering,
+  required String pausedForCache,
+  required String demuxerCacheDuration,
+}) {
+  if (!buffering) return false;
+  if (pausedForCache == 'yes') return true;
+  if (pausedForCache == 'no') return false;
+
+  final cacheSeconds = double.tryParse(demuxerCacheDuration);
+  return cacheSeconds != null && cacheSeconds <= 0;
+}
+
 /// Wall-clock sampling continues even if media position stops advancing, and
 /// it outlives a single rate request: on Android a desync can persist for
 /// seconds after the release/restore request has completed. Created only in

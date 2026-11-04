@@ -31,6 +31,7 @@ import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart'
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -452,10 +453,22 @@ class AudioController extends GetxController
   }
 
   PlayerStatus _playerStatus = .paused;
-  void _updatePlaybackState({Duration? position, String? debugLabel}) {
+  String _readPlayerProperty(String name) {
+    try {
+      return player?.getProperty(name) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void _updatePlaybackState({
+    Duration? position,
+    bool buffering = false,
+    String? debugLabel,
+  }) {
     videoPlayerServiceHandler?.onUpdateState(
       _playerStatus,
-      false,
+      buffering,
       false,
       position: position ?? player!.state.position,
       speed: speed,
@@ -520,9 +533,18 @@ class AudioController extends GetxController
         }
       }),
       stream.buffering.listen((bool buffering) {
+        final blockingBuffer = isBlockingBufferState(
+          buffering: buffering,
+          pausedForCache: _readPlayerProperty('paused-for-cache'),
+          demuxerCacheDuration: _readPlayerProperty('demuxer-cache-duration'),
+        );
+        // media_kit merges core-idle into stream.buffering, but only real
+        // cache underruns should keep the media session in buffering.
+        // `blockingBuffer` is intentionally kept out of Player.state here:
+        // that object belongs to media_kit and is also read by its controls.
         if (!_playerStatus.isCompleted) {
           _stopStatusTimer();
-          _updatePlaybackState();
+          _updatePlaybackState(buffering: blockingBuffer);
         }
       }),
       stream.completed.listen((completed) {
