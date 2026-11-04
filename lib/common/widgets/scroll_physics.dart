@@ -6,9 +6,11 @@ Widget tabBarView({
   required List<Widget> children,
   TabController? controller,
   ScrollPhysics? physics,
+  HitTestBehavior hitTestBehavior = .opaque,
 }) => TabBarView(
   controller: controller,
   physics: const PageScrollPhysics().applyTo(physics ?? tabBarScrollPhysics),
+  hitTestBehavior: hitTestBehavior,
   children: children,
 );
 

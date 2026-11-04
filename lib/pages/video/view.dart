@@ -82,6 +82,10 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
 
+enum _VideoDetailTabType { intro, reply, season }
+
+typedef _VideoDetailTab = ({_VideoDetailTabType type, String label});
+
 class VideoDetailPageV extends StatefulWidget {
   const VideoDetailPageV({super.key});
 
@@ -1020,6 +1024,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                   Expanded(
                     child: tabBarView(
                       controller: videoDetailController.tabCtr,
+                      hitTestBehavior: .translucent,
                       children: [
                         videoIntro(isHorizontal: false, needCtr: false),
                         if (videoDetailController.showReply)
@@ -1723,20 +1728,37 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     bool showIntro = true,
     VoidCallback? onTap,
   }) {
-    final tabs = [
+    final tabs = <_VideoDetailTab>[
       if (showIntro)
-        videoDetailController.isFileSource ? '离线视频' : introText ?? '简介',
-      if (videoDetailController.showReply) '评论',
-      if (_shouldShowSeasonPanel) '播放列表',
+        (
+          type: _VideoDetailTabType.intro,
+          label: videoDetailController.isFileSource
+              ? '离线视频'
+              : introText ?? '简介',
+        ),
+      if (videoDetailController.showReply)
+        (type: _VideoDetailTabType.reply, label: '评论'),
+      if (_shouldShowSeasonPanel)
+        (type: _VideoDetailTabType.season, label: '播放列表'),
     ];
     if (videoDetailController.tabCtr.length != tabs.length) {
+      final currentType = videoDetailController.tabCtr.length == 2
+          ? videoDetailController.tabCtr.index == 1
+                ? _VideoDetailTabType.reply
+                : _VideoDetailTabType.intro
+          : null;
       videoDetailController.tabCtr.dispose();
       videoDetailController.tabCtr = TabController(
         vsync: videoDetailController,
         length: tabs.length,
         initialIndex: tabs.isEmpty
             ? 0
-            : videoDetailController.tabCtr.index.clamp(0, tabs.length - 1),
+            : tabs
+                  .indexWhere((tab) => tab.type == currentType)
+                  .clamp(
+                    0,
+                    tabs.length - 1,
+                  ),
       );
     }
 
@@ -1759,12 +1781,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
               onTap();
               return;
             }
-            String text = tabs[value];
-            if (videoDetailController.isFileSource ||
-                text == '简介' ||
-                text == '相关视频') {
+            final type = tabs[value].type;
+            if (type == _VideoDetailTabType.intro) {
               videoDetailController.introScrollCtr?.animToTop();
-            } else if (text.startsWith('评论')) {
+            } else if (type == _VideoDetailTabType.reply) {
               _videoReplyController.animateToTop();
             }
           }
@@ -1775,8 +1795,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             animToTop();
           }
         },
-        tabs: tabs.map((text) {
-          if (text == '评论') {
+        tabs: tabs.map((tab) {
+          if (tab.type == _VideoDetailTabType.reply) {
             return Obx(() {
               final count = _videoReplyController.count.value;
               return Tab(
@@ -1789,7 +1809,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             });
           } else {
             return Tab(
-              child: Text(text, softWrap: false, overflow: .visible),
+              child: Text(tab.label, softWrap: false, overflow: .visible),
             );
           }
         }).toList(),
