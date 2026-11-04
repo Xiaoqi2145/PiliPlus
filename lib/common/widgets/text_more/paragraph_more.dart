@@ -13,8 +13,7 @@ import 'package:flutter/rendering.dart'
         HitTestEntry,
         RenderParagraph,
         PaintingContext,
-        BoxHitTestResult,
-        RenderComparison;
+        BoxHitTestResult;
 
 class RenderParagraphMore extends RenderParagraph {
   RenderParagraphMore(
@@ -55,7 +54,7 @@ class RenderParagraphMore extends RenderParagraph {
     text: '查看更多',
     recognizer: _tapGestureRecognizer,
   );
-  TextPainter? _morePainter;
+  final TextPainter _morePainter = TextPainter();
   late final TextPainter _layoutPainter = TextPainter(
     textDirection: textDirection,
     locale: locale,
@@ -81,27 +80,14 @@ class RenderParagraphMore extends RenderParagraph {
     if (super.textScaler == value) {
       return;
     }
-    _morePainter
-      ?..textScaler = value
-      ..layout();
+    _morePainter.textScaler = value;
     super.textScaler = value;
   }
 
   void setText(({InlineSpan text, Color primary}) params) {
     final newText = params.text;
     _primary = params.primary;
-    if (_morePainter != null) {
-      final textSpan = _moreTextSpan(newText.style);
-      switch (_morePainter!.text!.compareTo(textSpan)) {
-        case RenderComparison.paint:
-          _morePainter!.text = textSpan;
-        case RenderComparison.layout:
-          _morePainter!
-            ..text = textSpan
-            ..layout();
-        default:
-      }
-    }
+    _morePainter.text = _moreTextSpan(newText.style);
     super.text = newText;
   }
 
@@ -115,16 +101,19 @@ class RenderParagraphMore extends RenderParagraph {
       if (_onShowMore != null) {
         _tapGestureRecognizer ??= TapGestureRecognizer()..onTap = _onShowMore;
       }
-      _morePainter ??= TextPainter(
-        text: _moreTextSpan(),
-        textDirection: textDirection,
-        textScaler: textScaler,
-        locale: locale,
-      )..layout(maxWidth: constraints.maxWidth);
+      _morePainter
+        ..text = _moreTextSpan()
+        ..textDirection = textDirection
+        ..textScaler = textScaler
+        ..locale = locale
+        ..layout(maxWidth: constraints.maxWidth);
       size = Size(
         size.width,
-        constraints.constrainHeight(size.height + _morePainter!.height),
+        constraints.constrainHeight(size.height + _morePainter.height),
       );
+      markNeedsPaint();
+    } else {
+      _morePainter.text = null;
     }
   }
 
@@ -133,9 +122,9 @@ class RenderParagraphMore extends RenderParagraph {
     super.paint(context, offset);
 
     if (didOverflowHeight) {
-      _morePainter?.paint(
+      _morePainter.paint(
         context.canvas,
-        offset + Offset(0, size.height - _morePainter!.height),
+        offset + Offset(0, size.height - _morePainter.height),
       );
     }
   }
@@ -143,14 +132,12 @@ class RenderParagraphMore extends RenderParagraph {
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
     if (_tapGestureRecognizer != null) {
-      if (_morePainter != null) {
-        if (position.dx < _morePainter!.width) {
-          final height = size.height - _morePainter!.height;
-          if (position.dy > height &&
-              position.dy < height + _morePainter!.height) {
-            result.add(HitTestEntry(_morePainter!.text as TextSpan));
-            return true;
-          }
+      if (position.dx < _morePainter.width) {
+        final height = size.height - _morePainter.height;
+        if (position.dy > height &&
+            position.dy < height + _morePainter.height) {
+          result.add(HitTestEntry(_morePainter.text as TextSpan));
+          return true;
         }
       }
     }
@@ -162,8 +149,7 @@ class RenderParagraphMore extends RenderParagraph {
     _layoutPainter.dispose();
     _tapGestureRecognizer?.dispose();
     _tapGestureRecognizer = null;
-    _morePainter?.dispose();
-    _morePainter = null;
+    _morePainter.dispose();
     super.dispose();
   }
 }
