@@ -90,7 +90,8 @@ class PgcIntroController extends CommonIntroController {
 
     super.onInit();
 
-    seasonIndex = pgcItem.seasons?.indexWhere((e) => e.seasonId == seasonId) ?? 0;
+    seasonIndex =
+        pgcItem.seasons?.indexWhere((e) => e.seasonId == seasonId) ?? 0;
     _updateEpisodeIndex(cid.value);
 
     _onGetPgcInfo();
@@ -284,10 +285,19 @@ class PgcIntroController extends CommonIntroController {
     final prevVideoCtrBvid = videoDetailCtr.bvid;
     final prevVideoCtrAid = videoDetailCtr.aid;
     final prevVideoCtrCid = videoDetailCtr.cid.value;
+    final prevEpisodeType = this.episodeType;
+    final prevSectionIndex = sectionIndex;
+    final prevEpisodeIndex = episodeIndex;
+    final prevPvIndex = pvIndex;
+
+    void restoreEpisodeState() {
+      this.episodeType = prevEpisodeType;
+      sectionIndex = prevSectionIndex;
+      episodeIndex = prevEpisodeIndex;
+      pvIndex = prevPvIndex;
+    }
+
     try {
-      if (episodeType != null) {
-        this.episodeType = episodeType;
-      }
       final int epId = episode.epId ?? episode.id!;
       final String bvid = episode.bvid ?? this.bvid;
       final int aid = episode.aid ?? IdUtils.bv2av(bvid);
@@ -297,6 +307,18 @@ class PgcIntroController extends CommonIntroController {
         return false;
       }
       final String? cover = episode.cover;
+
+      this.episodeType = episodeType ?? this.episodeType;
+      if (this.episodeType == .section) {
+        final index = pgcItem.sections!.indexWhere(
+          (section) => section.episodes?.any((e) => e.cid == cid) ?? false,
+        );
+        if (index < 0) {
+          restoreEpisodeState();
+          return false;
+        }
+        sectionIndex = index;
+      }
 
       // 重新获取视频资源
       this.epId = epId;
@@ -316,6 +338,7 @@ class PgcIntroController extends CommonIntroController {
       // 与 UGC 侧一致：地址获取失败时回滚，避免"播放器停了但页面指向新剧集"
       if (!await videoDetailCtr.queryVideoUrl()) {
         this.epId = prevEpId;
+        restoreEpisodeState();
         videoDetailCtr
           ..epId = prevVideoCtrEpId
           ..bvid = prevVideoCtrBvid
@@ -345,8 +368,8 @@ class PgcIntroController extends CommonIntroController {
       queryVideoIntro(episode as EpisodeItem);
       return true;
     } catch (e) {
-      this
-        ..epId = prevEpId;
+      this.epId = prevEpId;
+      restoreEpisodeState();
       videoDetailCtr
         ..epId = prevVideoCtrEpId
         ..bvid = prevVideoCtrBvid

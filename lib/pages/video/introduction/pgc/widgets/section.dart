@@ -45,7 +45,8 @@ class _SectionPanelState extends State<SectionPanel> {
 
   late final _pgcController = widget.pgcController;
   late final _videoDetailCtr = _pgcController.videoDetailCtr;
-  int get _sectionIndex => _pgcController.sectionIndex;
+  // 浏览分区独立于控制器中正在播放的分区。
+  int _sectionIndex = 0;
   late final StreamSubscription<int> _listener;
   late final ScrollController _scrollController;
   late final ListController _sectionListController;
@@ -123,6 +124,7 @@ class _SectionPanelState extends State<SectionPanel> {
     if (!item.hasSections) return const (true, true);
     _seasonId = _pgcController.seasonId;
     _sections = item.sections!;
+    _sectionIndex = _pgcController.sectionIndex;
     _episodes = _sections[_sectionIndex].episodes!;
     return const (true, false);
   }
@@ -130,17 +132,25 @@ class _SectionPanelState extends State<SectionPanel> {
   void _onCidChanged(int cid) {
     final (bool seasonChanged, bool dispose) = _initIfNeeded();
     if (dispose || !mounted) return;
-    setState(() {});
-    if (seasonChanged) {
-      _jumpToCurrent();
-    } else if (_isSection) {
-      _jumpToCurrent(null, true);
+    final sectionChanged =
+        _isSection && _sectionIndex != _pgcController.sectionIndex;
+    if (_isSection) {
+      _sectionIndex = _pgcController.sectionIndex;
+      _episodes = _sections[_sectionIndex].episodes!;
     }
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (seasonChanged || _isSection) {
+        _jumpToCurrent(null, !seasonChanged);
+      }
+      if (sectionChanged) _scrollToSection();
+    });
   }
 
   void _updateSection(int sectionIndex) {
     if (_sectionIndex == sectionIndex) return;
-    _pgcController.sectionIndex = sectionIndex;
+    _sectionIndex = sectionIndex;
     _episodes = _sections[sectionIndex].episodes!;
     setState(() {});
     final episode = _episodes.getOrNull(_index);
@@ -149,6 +159,10 @@ class _SectionPanelState extends State<SectionPanel> {
     } else {
       _scrollController.jumpToTop();
     }
+    _scrollToSection();
+  }
+
+  void _scrollToSection() {
     _sectionListController.animateToItem(
       alignment: 0.25,
       index: () => _sectionIndex,

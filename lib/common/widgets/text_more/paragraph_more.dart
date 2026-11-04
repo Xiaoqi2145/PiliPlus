@@ -131,7 +131,7 @@ class RenderParagraphMore extends RenderParagraph {
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    if (_tapGestureRecognizer != null) {
+    if (didOverflowHeight && _tapGestureRecognizer != null) {
       if (position.dx < _morePainter.width) {
         final height = size.height - _morePainter.height;
         if (position.dy > height &&
