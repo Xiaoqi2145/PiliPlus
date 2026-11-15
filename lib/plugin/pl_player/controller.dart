@@ -283,6 +283,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   final RxBool isBuffering = true.obs;
 
+  late final BlockingBufferDetector _blockingBufferDetector =
+      BlockingBufferDetector(
+        readProperty: _getPlayerProperty,
+        onChanged: _onBlockingBufferChanged,
+      );
+
   /// 全屏方向
   // ignore: unnecessary_getters_setters
   bool get isVertical => _isVertical;
@@ -1076,7 +1082,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Volume? volume,
     int? rotate,
   ) async {
-    isBuffering.value = false;
+    _resetBufferingState();
     _heartDuration = 0;
     danmakuController?.clear();
 
@@ -1319,30 +1325,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }),
       stream.buffering.listen((bool buffering) {
-        final blockingBuffer = isBlockingBufferState(
-          buffering: buffering,
-          pausedForCache: _getPlayerProperty('paused-for-cache'),
-          demuxerCacheDuration: _getPlayerProperty('demuxer-cache-duration'),
-        );
-        isBuffering.value = blockingBuffer;
-        if (_longPressTraceSession != null) {
-          _traceLongPressRate(
-            blockingBuffer ? 'bufferingStart' : 'bufferingEnd',
-          );
-        }
-        // 过渡态（beginTransition/extendTransition/endTransition）的暂停防抖
-        // 已收敛到 audio_handler 的 onUpdateState，这里只负责发布。
-        if (!playerStatus.isCompleted) {
-          _stopWakeLockTimer();
-          if (!blockingBuffer &&
-              _shouldRecoverStreamInterruption &&
-              !player.state.playing &&
-              !player.state.completed) {
-            _retryPlaybackAfterInterruption();
-            return;
-          }
-          _updatePlaybackState();
-        }
+        _blockingBufferDetector.update(buffering);
       }),
       if (kDebugMode)
         stream.log.listen(((PlayerLog log) {
@@ -1412,6 +1395,33 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }),
     ];
+  }
+
+  void _onBlockingBufferChanged(bool blocking) {
+    isBuffering.value = blocking;
+    if (_longPressTraceSession != null) {
+      _traceLongPressRate(blocking ? 'bufferingStart' : 'bufferingEnd');
+    }
+    // 过渡态（beginTransition/extendTransition/endTransition）的暂停防抖
+    // 已收敛到 audio_handler 的 onUpdateState，这里只负责发布。
+    if (!playerStatus.isCompleted) {
+      _stopWakeLockTimer();
+      final player = _videoPlayerController;
+      if (player != null &&
+          !blocking &&
+          _shouldRecoverStreamInterruption &&
+          !player.state.playing &&
+          !player.state.completed) {
+        _retryPlaybackAfterInterruption();
+        return;
+      }
+      if (player != null) _updatePlaybackState();
+    }
+  }
+
+  void _resetBufferingState() {
+    _blockingBufferDetector.dispose();
+    isBuffering.value = false;
   }
 
   Future<void> _recoverStreamAfterError() async {
@@ -1498,6 +1508,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
+    _blockingBufferDetector.dispose();
   }
 
   void _cancelSubForSeek() {

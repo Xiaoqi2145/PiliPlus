@@ -461,6 +461,21 @@ class AudioController extends GetxController
     }
   }
 
+  late final BlockingBufferDetector _blockingBufferDetector =
+      BlockingBufferDetector(
+        readProperty: _readPlayerProperty,
+        onChanged: _onBlockingBufferChanged,
+      );
+
+  void _onBlockingBufferChanged(bool buffering) {
+    // The detector state is intentionally kept out of Player.state here:
+    // that object belongs to media_kit and is also read by its controls.
+    if (!_playerStatus.isCompleted) {
+      _stopStatusTimer();
+      _updatePlaybackState(buffering: buffering);
+    }
+  }
+
   void _updatePlaybackState({
     Duration? position,
     bool buffering = false,
@@ -533,19 +548,7 @@ class AudioController extends GetxController
         }
       }),
       stream.buffering.listen((bool buffering) {
-        final blockingBuffer = isBlockingBufferState(
-          buffering: buffering,
-          pausedForCache: _readPlayerProperty('paused-for-cache'),
-          demuxerCacheDuration: _readPlayerProperty('demuxer-cache-duration'),
-        );
-        // media_kit merges core-idle into stream.buffering, but only real
-        // cache underruns should keep the media session in buffering.
-        // `blockingBuffer` is intentionally kept out of Player.state here:
-        // that object belongs to media_kit and is also read by its controls.
-        if (!_playerStatus.isCompleted) {
-          _stopStatusTimer();
-          _updatePlaybackState(buffering: blockingBuffer);
-        }
+        _blockingBufferDetector.update(buffering);
       }),
       stream.completed.listen((completed) {
         _videoDetailController?.playedTime = player!.state.duration;
@@ -1015,6 +1018,7 @@ class AudioController extends GetxController
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
+    _blockingBufferDetector.dispose();
     player?.dispose();
     player = null;
     animController.dispose();

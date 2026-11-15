@@ -55,4 +55,88 @@ void main() {
       );
     });
   });
+
+  group('BlockingBufferDetector', () {
+    testWidgets('short core-idle gap never shows the buffering indicator', (
+      tester,
+    ) async {
+      final states = <bool>[];
+      final detector = BlockingBufferDetector(
+        readProperty: (name) => switch (name) {
+          'paused-for-cache' => 'no',
+          'demuxer-cache-duration' => '8.000000',
+          _ => '',
+        },
+        onChanged: states.add,
+      );
+      void setBuffering(bool value) => detector.update(value);
+      addTearDown(detector.dispose);
+
+      setBuffering(true);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(states, isEmpty);
+
+      setBuffering(false);
+      await tester.pump(const Duration(seconds: 1));
+      expect(states, isEmpty);
+    });
+
+    testWidgets('seek cache pause is detected after a distinct true event', (
+      tester,
+    ) async {
+      final states = <bool>[];
+      var pausedForCache = 'no';
+      final detector = BlockingBufferDetector(
+        readProperty: (name) => switch (name) {
+          'paused-for-cache' => pausedForCache,
+          'demuxer-cache-duration' => '0.000000',
+          _ => '',
+        },
+        onChanged: states.add,
+      );
+      void setBuffering(bool value) => detector.update(value);
+      addTearDown(detector.dispose);
+
+      setBuffering(true);
+      expect(states, isEmpty);
+      pausedForCache = 'yes';
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(states, [true]);
+
+      // media_kit does not emit another true when paused-for-cache changes.
+      await tester.pump(const Duration(seconds: 1));
+      expect(states, [true]);
+
+      pausedForCache = 'no';
+      setBuffering(false);
+      expect(states, [true, false]);
+      await tester.pump(const Duration(seconds: 1));
+      expect(states, [true, false]);
+    });
+
+    testWidgets('sustained core-idle stall shows the buffering indicator', (
+      tester,
+    ) async {
+      final states = <bool>[];
+      final detector = BlockingBufferDetector(
+        readProperty: (name) => switch (name) {
+          'paused-for-cache' => 'no',
+          'demuxer-cache-duration' => '8.000000',
+          _ => '',
+        },
+        onChanged: states.add,
+      );
+      void setBuffering(bool value) => detector.update(value);
+      addTearDown(detector.dispose);
+
+      setBuffering(true);
+      await tester.pump(const Duration(milliseconds: 249));
+      expect(states, isEmpty);
+      await tester.pump(const Duration(milliseconds: 2));
+      expect(states, [true]);
+
+      setBuffering(false);
+      expect(states, [true, false]);
+    });
+  });
 }

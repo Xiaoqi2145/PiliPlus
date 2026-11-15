@@ -110,12 +110,103 @@ double _rounded(double value, int digits) {
   return (value * factor).round() / factor;
 }
 
+enum _BlockingBufferReason { none, cachePause, sustainedIdle }
+
 /// mpv exposes both `paused-for-cache` and `core-idle` through media_kit's
-/// `stream.buffering`. `core-idle` also fires for short decoder/renderer gaps,
-/// so treating every buffering event as an underrun blanks an otherwise healthy
-/// video. Only an actual cache pause needs the blocking indicator: keep both
-/// input states so a false `paused-for-cache` value can never hide a fresh
-/// core-idle transition.
+/// distinct `stream.buffering`. A seek can emit `core-idle` before
+/// `paused-for-cache` turns on, so the later property change does not emit
+/// another `true` event. Poll the native state while the combined stream stays
+/// true: a brief decoder gap clears without ever showing the indicator, while
+/// a sustained stall or an actual cache pause keeps it visible.
+class BlockingBufferDetector {
+  BlockingBufferDetector({
+    required this.readProperty,
+    required this.onChanged,
+    this.pollInterval = const Duration(milliseconds: 100),
+    this.blockingDelay = const Duration(milliseconds: 250),
+  });
+
+  final String Function(String) readProperty;
+  final void Function(bool) onChanged;
+  final Duration pollInterval;
+  final Duration blockingDelay;
+
+  Timer? _pollTimer;
+  Timer? _delayTimer;
+  bool _streamBuffering = false;
+  bool _isBlocking = false;
+  _BlockingBufferReason _reason = .none;
+
+  bool get isBlocking => _isBlocking;
+
+  void update(bool buffering) {
+    _streamBuffering = buffering;
+    if (!buffering) {
+      _cancelTimers();
+      _setBlocking(false, .none);
+      return;
+    }
+
+    _pollTimer ??= Timer.periodic(pollInterval, (_) => refresh());
+    refresh();
+  }
+
+  /// Re-read mpv after a property change that the distinct boolean stream may
+  /// have swallowed. Once a real buffer is detected, keep the indicator until
+  /// the stream itself reports false; a debounce handles long `core-idle`
+  /// stalls that never set `paused-for-cache`.
+  void refresh() {
+    if (!_streamBuffering || _reason != .none) return;
+
+    final cachePause = isBlockingBufferState(
+      buffering: _streamBuffering,
+      pausedForCache: readProperty('paused-for-cache'),
+      demuxerCacheDuration: readProperty('demuxer-cache-duration'),
+    );
+    _delayTimer ??= Timer(blockingDelay, () {
+      _delayTimer = null;
+      if (_streamBuffering) {
+        _cancelPoll();
+        _setBlocking(true, .sustainedIdle);
+      }
+    });
+    if (!cachePause) return;
+
+    _delayTimer?.cancel();
+    _delayTimer = null;
+    _cancelPoll();
+    _setBlocking(true, .cachePause);
+  }
+
+  void _cancelPoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  void _cancelTimers() {
+    _cancelPoll();
+    _delayTimer?.cancel();
+    _delayTimer = null;
+  }
+
+  void _setBlocking(bool blocking, _BlockingBufferReason reason) {
+    _reason = reason;
+    if (_isBlocking == blocking) return;
+    _isBlocking = blocking;
+    onChanged(blocking);
+  }
+
+  void dispose() {
+    _cancelTimers();
+    _streamBuffering = false;
+    _isBlocking = false;
+    _reason = .none;
+  }
+}
+
+/// A cache pause is always blocking. When only `core-idle` is active and the
+/// native cache properties are unavailable, an exhausted cache is the fallback
+/// signal for a real underrun.
 bool isBlockingBufferState({
   required bool buffering,
   required String pausedForCache,
