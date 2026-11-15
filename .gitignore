@@ -162,3 +162,7 @@ test*
 !/test/pages/
 !/test/pages/video/
 !/test/pages/video/pgc_regression_test.dart
+!/test/plugin/
+!/test/plugin/blocking_buffer_test.dart
+!/test/plugin/pl_player_skip_callback_test.dart
+!/test/plugin/playback_toggle_action_test.dart

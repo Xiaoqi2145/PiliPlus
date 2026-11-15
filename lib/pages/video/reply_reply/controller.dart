@@ -70,7 +70,7 @@ class VideoReplyReplyController extends ReplyController
     final data = response.response;
 
     if (isRefresh) {
-      haneleSubjectControl(data.subjectControl);
+      handleSubjectControl(data.subjectControl);
     }
 
     // reply2Reply // isDialogue.not
@@ -87,7 +87,7 @@ class VideoReplyReplyController extends ReplyController
       getFoldCard(data.mixedCards);
     }
 
-    hanelePagination(
+    handlePagination(
       cursor: data.cursor,
       offset: data.paginationReply.nextOffset,
     );

@@ -2618,6 +2618,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
+  void hidePreviewIfNeeded() {
+    if (showSeekPreview) {
+      hidePreview();
+    }
+  }
+
+  void hidePreview() {
+    hoverDx = null;
+    showPreview.value = false;
+  }
+
   void _clearPreview() {
     showPreview.value = false;
     previewIndex.value = null;
