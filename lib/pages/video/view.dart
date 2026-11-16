@@ -176,7 +176,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   /// 是否应该进入应用内小窗。任一条件不满足都不进 —— 宁可退回
   /// "返回时正常暂停"的老行为，也不要误开小窗。
-  bool _shouldStartInAppPip() {
+  bool _shouldStartInAppPip({bool isPushingRoute = false}) {
     _logSponsorBlock(
       'Checking PiP: count=${VideoStackManager.getCount()}, previousRoute=${Get.previousRoute}',
     );
@@ -213,8 +213,16 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       _logSponsorBlock('Reject PiP: navigating to audio page');
       return false;
     }
+    // push 时新视频页尚未初始化，页数可能仍为 1，必须按目的路由判断。
+    // 否则 A -> B 先建小窗，再被 B 按关闭小窗清理，将 A 的快照改为暂停。
+    if (isPushingRoute &&
+        !PipOverlayService.canStartPipOnPush(Get.currentRoute)) {
+      _logSponsorBlock('Reject PiP: another page is taking over playback');
+      return false;
+    }
+    // 只有 pop 才需要判断是否返回下层视频页。
     final prevRoute = Get.previousRoute;
-    if (VideoStackManager.isReturningToVideo()) {
+    if (!isPushingRoute && VideoStackManager.isReturningToVideo()) {
       // 返回目标不是视频/直播详情页时才允许开小窗
       if (!prevRoute.startsWith('/video') &&
           !prevRoute.startsWith('/liveRoom')) {
@@ -231,8 +239,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     return true;
   }
 
-  void _startInAppPipIfNeeded() {
-    if (!_shouldStartInAppPip()) {
+  void _startInAppPipIfNeeded({bool isPushingRoute = false}) {
+    if (!_shouldStartInAppPip(isPushingRoute: isPushingRoute)) {
       return;
     }
 
@@ -745,7 +753,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         plPlayerController != null &&
         playerStatusBeforePush?.isPlaying == true &&
         !plPlayerController!.isFullScreen.value &&
-        _shouldStartInAppPip();
+        _shouldStartInAppPip(isPushingRoute: true);
 
     // 进入小窗或已在小窗时必须保活，否则播放器会被暂停/清理
     final bool shouldKeepAlive =
@@ -775,7 +783,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         // so completion can still call introController.nextPlay() in the
         // background; removing them here leaves the PiP player stuck at EOF.
         if (willStartPip) {
-          _startInAppPipIfNeeded();
+          _startInAppPipIfNeeded(isPushingRoute: true);
         }
       } else {
         plPlayerController!

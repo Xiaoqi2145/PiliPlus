@@ -175,6 +175,11 @@ class PipOverlayService {
     return route.startsWith('/video') || route.startsWith('/liveRoom');
   }
 
+  /// 新页面会接管播放时，旧视频页应保存播放状态并让出播放器。
+  static bool canStartPipOnPush(String destinationRoute) {
+    return destinationRoute != '/audio' && !isVideoLikeRoute(destinationRoute);
+  }
+
   static void _setEnteringPipFlag(dynamic controller, bool value) {
     try {
       controller.isEnteringPip = value;

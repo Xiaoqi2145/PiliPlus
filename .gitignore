@@ -169,3 +169,4 @@ test*
 !/test/plugin/sync_followup_regression_test.dart
 !/test/services/
 !/test/services/offline_subtitle_update_test.dart
+!/test/services/pip_navigation_test.dart
