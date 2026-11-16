@@ -715,6 +715,7 @@ class HeaderControlState extends State<HeaderControl>
                         await videoDetailCtr.loadFileSubtitle(
                           path: path,
                           fileName: name,
+                          cacheIndex: length,
                         );
                         videoDetailCtr.subtitles.add(
                           Subtitle(

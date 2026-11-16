@@ -166,3 +166,6 @@ test*
 !/test/plugin/blocking_buffer_test.dart
 !/test/plugin/pl_player_skip_callback_test.dart
 !/test/plugin/playback_toggle_action_test.dart
+!/test/plugin/sync_followup_regression_test.dart
+!/test/services/
+!/test/services/offline_subtitle_update_test.dart

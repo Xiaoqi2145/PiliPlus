@@ -319,3 +319,62 @@ class PlaybackRateTrace {
     _clock.stop();
   }
 }
+
+/// 拖动/跳转后，在原生 position 事件追上目标之前，避免旧的播放位置覆盖 UI。
+///
+/// 早期实现会在拖动跳转时等待下一次 `stream.buffer` 事件，但该广播流不重放
+/// 当前值：暂停、完整缓存或本地文件播放时可能永远等不到，跳转被挂起而 UI
+/// 又被旧的 position 事件写回。现在跳转直接下发并等待完成，用这个状态明确
+/// "目标 -> 真实位置"的交接：只有落在目标附近（±1 秒）的 position 才被接受，
+/// 其余视为跳转前的陈旧值丢弃。每次新跳转都会淘汰上一次的等待。
+class SeekHandoff {
+  int _generation = 0;
+  int? _pendingTarget;
+  int? _lastRejected;
+
+  bool get hasPending => _pendingTarget != null;
+  int? get pendingTarget => _pendingTarget;
+
+  /// 登记一次跳转，返回它的代次号（用于淘汰过期的回调）。
+  int begin(int targetSeconds) {
+    _pendingTarget = targetSeconds;
+    _lastRejected = null;
+    return ++_generation;
+  }
+
+  bool isCurrent(int generation) => generation == _generation;
+
+  /// 是否应把 [reportedSeconds] 写入 UI 的 position。
+  bool acceptPosition(int reportedSeconds, int currentSeconds) {
+    final target = _pendingTarget;
+    if (target == null) return reportedSeconds != currentSeconds;
+    // 落在目标附近：交接完成，解除等待。
+    if ((reportedSeconds - target).abs() <= 1) {
+      _pendingTarget = null;
+      return reportedSeconds != currentSeconds;
+    }
+    // mpv 可能把越过末尾的目标截断到实际可播放位置。若播放器已经稳定停在
+    // 某个"非目标"位置（连续两次上报同一个值），把它当作生效目标接受，
+    // 否则暂停/截断场景下门会一直卡住。
+    if (_lastRejected == reportedSeconds) {
+      _pendingTarget = null;
+      return reportedSeconds != currentSeconds;
+    }
+    _lastRejected = reportedSeconds;
+    return false;
+  }
+
+  /// 兜底解除等待（例如 seek 已返回但播放器没有再发 position 事件）。
+  /// 传入代次号时只清除当前仍有效的跳转。
+  void clear([int? generation]) {
+    if (generation == null || generation == _generation) {
+      _pendingTarget = null;
+    }
+  }
+
+  /// 播放器销毁或重建时彻底复位。
+  void reset() {
+    _generation++;
+    _pendingTarget = null;
+  }
+}

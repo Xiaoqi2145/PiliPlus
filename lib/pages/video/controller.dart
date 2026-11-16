@@ -1337,12 +1337,18 @@ class VideoDetailController extends GetxController
   final RxList<Subtitle> subtitles = RxList<Subtitle>();
   final Map<int, SubtitleData> vttSubtitles = {};
   late final vttSubtitlesIndex = (-1).obs;
+  /// 读取/转换本地字幕文件，并把结果写入 [cacheIndex] 槽位。
+  ///
+  /// 槽位由调用方按"字幕在列表中的真实下标"给出：加载列表里已有的
+  /// LocalSubtitle 用 `index - 1`，导入一条新字幕用 `subtitles.length`。
+  /// 早期实现一律写 `subtitles.length`，导致已缓存的字幕落在错误槽位、
+  /// 每次重选都重新读盘和转换。
   Future<SubtitleData?> loadFileSubtitle({
     required String path,
     required String fileName,
+    required int cacheIndex,
   }) async {
     SubtitleData? data;
-    final length = subtitles.length;
     if (SubtitleUtils.isJson(fileName)) {
       final file = File(path);
       final stream = file.openRead().transform(utf8.decoder);
@@ -1359,10 +1365,11 @@ class VideoDetailController extends GetxController
       );
       if (isClosed) return null;
       data = (isData: true, id: sub);
-      vttSubtitles[length] = data;
     } else {
       data = (isData: false, id: path);
-      vttSubtitles[length] = data;
+    }
+    if (data != null) {
+      vttSubtitles[cacheIndex] = data;
     }
     return data;
   }
@@ -1382,6 +1389,7 @@ class VideoDetailController extends GetxController
         subtitle = await loadFileSubtitle(
           path: rawSub.path,
           fileName: PathUtils.subtitleExt,
+          cacheIndex: index - 1,
         );
       } else {
         final result = await VideoHttp.getSubtitles(

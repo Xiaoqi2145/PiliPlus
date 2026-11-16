@@ -236,6 +236,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int _streamRecoveryGeneration = 0;
   bool _streamRecoveryInProgress = false;
   StreamSubscription? _subForSeek;
+  final SeekHandoff _seekHandoff = SeekHandoff();
 
   Box setting = GStorage.setting;
 
@@ -1043,6 +1044,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         options: opt,
       ),
     );
+    // 新播放器实例没有旧的 alimiter af 链，音量增益缓存必须复位。
+    resetVolumeFilterCache();
+    _seekHandoff.reset();
 
     assert(_videoController == null);
 
@@ -1301,7 +1305,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         final posInSeconds = position.inSeconds;
         videoPlayerServiceHandler?.syncPosition(position);
 
-        if (posInSeconds != this.position.value) {
+        if (_seekHandoff.acceptPosition(posInSeconds, this.position.value)) {
           this.position.value = posInSeconds;
 
           makeHeartBeat(posInSeconds);
@@ -1518,21 +1522,34 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  Future<void> seek(Duration position, {bool isSeek = false}) async {
-    if (isSeek) {
-      /// 拖动进度条调节时，不等待第一帧，防止抖动
-      await _videoPlayerController?.stream.buffer.first;
-    }
+  /// 直接下发一次跳转并返回其 Future。
+  ///
+  /// 早期版本在 `isSeek` 时先 `await stream.buffer.first`，但 buffer 是
+  /// broadcast stream、不重放当前值：暂停、完整缓存或本地文件播放时可能永远
+  /// 等不到下一次通知，跳转被挂起。现在不再等待未来的缓冲事件，调用方可以用
+  /// 返回的 Future 判断跳转是否完成。
+  Future<void> seek(Duration position) async {
+    final generation = _seekHandoff.begin(position.inSeconds);
     danmakuController?.clear();
     try {
       await _videoPlayerController?.seek(position);
       _updateIOSPip(position);
+      // seek 完成后保留一小段交接窗口：期间到达的陈旧 position 事件仍被
+      // 丢弃，窗口结束后兜底解除，避免暂停态下门一直卡住。代次号保证过期
+      // 跳转的定时器不会影响新的跳转。
+      Timer(const Duration(milliseconds: 400), () {
+        _seekHandoff.clear(generation);
+      });
     } catch (e) {
       if (kDebugMode) debugPrint('seek failed: $e');
+      _seekHandoff.clear(generation);
     }
   }
 
-  /// 跳转至指定位置
+  /// 跳转至指定位置，并等待跳转真正完成。
+  ///
+  /// [isSeek] 仅作为拖动预览语义保留给旧的调用方（BlockMixin 等）；不再触发
+  /// 任何对未来 buffer 事件的等待。
   Future<void> seekTo(Duration position, {bool isSeek = true}) async {
     if (_playerCount == 0) {
       return;
@@ -1541,16 +1558,23 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       position = Duration.zero;
     }
     _heartDuration = position.inSeconds;
+    // 立即把 UI 切到目标；SeekHandoff 会挡住跳转完成前的旧 position 事件。
+    // 与下面的 seek() 之间没有 await，因此不会有陈旧事件插入两者之间。
+    this.position.value = position.inSeconds;
 
     if (duration.value != 0) {
-      seek(position, isSeek: isSeek);
+      await seek(position);
     } else {
-      // if (kDebugMode) debugPrint('seek duration else');
+      // duration 未知时等它就绪，但只保留最后一次跳转请求。
       _subForSeek?.cancel();
+      final completer = Completer<void>();
       _subForSeek = duration.listen((_) {
-        seek(position, isSeek: isSeek);
         _cancelSubForSeek();
+        seek(position).whenComplete(() {
+          if (!completer.isCompleted) completer.complete();
+        });
       });
+      await completer.future;
     }
   }
 
@@ -2026,12 +2050,23 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool volumeInterceptEventStream = false;
 
   final double maxVolume = PlatformUtils.isDesktop ? Pref.maxVolume : 1.0;
+
+  /// 切换桌面静音。与其它音量入口一样统一走 [setVolumeCapped]：
+  /// 静音时清掉 alimiter 增益，取消静音时按当前音量重新换算，避免滤镜残留。
+  bool toggleMute() {
+    isMuted = !isMuted;
+    setVolumeCapped(_videoPlayerController, isMuted ? 0 : volume.value);
+    return isMuted;
+  }
+
   Future<void> setVolume(double volume, {bool showIndicator = true}) async {
     if (this.volume.value != volume) {
       this.volume.value = volume;
       try {
         if (PlatformUtils.isDesktop) {
-          await _videoPlayerController!.setVolume(volume * 100);
+          // 与 M 键静音、滚轮/快捷键/拖动手势统一走增益换算，
+          // 否则 >100% 取消静音后降低音量会残留 alimiter 滤镜。
+          await setVolumeCapped(_videoPlayerController, volume);
         } else {
           FlutterVolumeController.updateShowSystemUI(false);
           await FlutterVolumeController.setVolume(volume);
@@ -2558,6 +2593,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     _videoPlayerController?.dispose();
     _videoPlayerController = null;
+    resetVolumeFilterCache();
+    _seekHandoff.reset();
     _videoController = null;
     _instance = null;
     videoPlayerServiceHandler?.clear();

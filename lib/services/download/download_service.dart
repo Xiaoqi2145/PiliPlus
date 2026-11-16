@@ -491,11 +491,24 @@ class DownloadService extends GetxService {
                 : null);
 
         if (subtitles != null && subtitles.isNotEmpty) {
-          entry.subtitles = subtitles
-              .map((e) => e.toLocal(entry.entryDirPath))
-              .toList();
+          // 必须等字幕下载并落盘后再提交元数据：先前 fire-and-forget 会让
+          // 上层在文件仍不存在时就拿到成功结果，立即离线播放会加载失败。
+          final results = await Future.wait(
+            subtitles.map((sub) => _downloadSubtitle(entry, sub)),
+          );
+          final downloaded = <Subtitle>[];
+          for (var i = 0; i < subtitles.length; i++) {
+            if (results[i]) {
+              downloaded.add(subtitles[i].toLocal(entry.entryDirPath));
+            }
+          }
+          if (downloaded.isEmpty) {
+            // 全部失败时保留原有元数据（指向已存在的文件），不写入新条目，
+            // 并向上传递失败而不是报告更新成功。
+            return false;
+          }
+          entry.subtitles = downloaded;
           needsUpdate = true;
-          Future.wait(subtitles.map((sub) => _downloadSubtitle(entry, sub)));
         }
 
         if (needsUpdate) {
@@ -511,18 +524,23 @@ class DownloadService extends GetxService {
     }
   }
 
-  Future<void> _downloadSubtitle(
+  /// 返回字幕文件是否真正可用（下载并写入完成）。
+  Future<bool> _downloadSubtitle(
     BiliDownloadEntryInfo entry,
     Subtitle sub,
   ) async {
     try {
-      final bytes = await SubtitleUtils.getSubtitle(sub.subtitleUrl!);
-      if (bytes == null) return;
+      final url = sub.subtitleUrl;
+      if (url == null || url.isEmpty) return false;
+      final bytes = await SubtitleUtils.getSubtitle(url);
+      if (bytes == null) return false;
       final file = File(sub.toPath(entry.entryDirPath));
-      if (!file.existsSync()) await file.create(recursive: true);
-      file.writeAsBytes(bytes);
+      await file.create(recursive: true);
+      await file.writeAsBytes(bytes, flush: true);
+      return true;
     } catch (e, s) {
       if (kDebugMode) debugPrint('$e\n\n$s');
+      return false;
     }
   }
 
