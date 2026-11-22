@@ -84,9 +84,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         );
       }
     }
+    _instances.add(this);
   }
 
-  static final List<MediaItem> _item = [];
+  final List<MediaItem> _item = [];
+  static final List<VideoPlayerServiceHandler> _instances = [];
   bool enableBackgroundPlay = Pref.enableBackgroundPlay;
 
   Future<void>? Function()? onPlay;
@@ -114,7 +116,13 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   static const backgroundRetryWindow = _kBackgroundRetryWindow;
 
   @visibleForTesting
-  static void resetForTesting() => _item.clear();
+  static void resetForTesting() {
+    for (final instance in _instances) {
+      instance._item.clear();
+      instance.enableBackgroundPlay = false;
+    }
+    _instances.clear();
+  }
 
   @override
   Future<void> play() {
@@ -132,6 +140,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _playRequested = true;
     _userPaused = false;
     _interrupted = false;
+    _updateGeneration++;
     final callback = onPlay?.call();
     if (callback != null && _isTransitioning) {
       extendTransition();
@@ -146,6 +155,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _playRequested = false;
     _userPaused = true;
     _interrupted = false;
+    _updateGeneration++;
     _publishPaused();
     return onPause?.call() ??
         PlPlayerController.pauseIfExists() ??
@@ -158,6 +168,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _playRequested = true;
     _userPaused = true;
     _interrupted = true;
+    _updateGeneration++;
     _publishPaused();
   }
 
@@ -324,6 +335,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   Duration? _lastPos;
   _StatusConfig? _lastConfig;
+  int _updateGeneration = 0;
   void onUpdateState(
     PlayerStatus status,
     bool isBuffering,
@@ -335,6 +347,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     if (!enableBackgroundPlay || _item.isEmpty) {
       return;
     }
+    // Every native update starts a new generation. Delayed pause/recovery
+    // work captured below may finish after a new play/completion state and
+    // must not publish over it.
+    final generation = ++_updateGeneration;
 
     if (_userPaused || _interrupted) {
       if (status.isPlaying) return;
@@ -353,6 +369,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     if (!status.isPlaying && !isBuffering && !_isTransitioning) {
       _pauseTimer?.cancel();
       _pauseTimer = Timer(const Duration(milliseconds: 450), () {
+        if (generation != _updateGeneration) return;
         if (_shouldKeepAlive && !_userPaused && !_interrupted) {
           _recoveryPending = true;
           beginTransition();
@@ -369,6 +386,20 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
     _pauseTimer?.cancel();
+    // A confirmed playing state supersedes any transition left by the
+    // completed item or an error callback from an older request. Completion
+    // must not keep the new item in buffering after playback has resumed.
+    if (status.isPlaying && _isTransitioning) {
+      _transitionGeneration++;
+      _transitionTimer?.cancel();
+      _transitionTimer = null;
+      _cancelBackgroundRetry();
+      _isTransitioning = false;
+      _recoveryPending = false;
+      _userPaused = false;
+      _playRequested = true;
+      _lastConfig = null;
+    }
     _publishState(
       status,
       isBuffering,
@@ -542,6 +573,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   void beginTransition() {
     if (!enableBackgroundPlay) return;
+    _updateGeneration++;
     if (_interrupted) {
       _publishPaused();
       return;
@@ -588,6 +620,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
     _playRequested = true;
+    _updateGeneration++;
     endTransition(playing: true);
   }
 
@@ -634,6 +667,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       // needs to be treated as an automatic recovery, not a user pause.
       if (playing || !_recoveryPending) return;
     }
+    _updateGeneration++;
     _transitionGeneration++;
     _transitionTimer?.cancel();
     _transitionTimer = null;
@@ -784,6 +818,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _userPaused = false;
     _interrupted = false;
     _lastConfig = null;
+    _updateGeneration++;
+    _transitionGeneration++;
     mediaItem.add(null);
     _item.clear();
     _lastPos = null;
@@ -798,5 +834,6 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       playbackState.add(PlaybackState(processingState: .completed));
     }
     playbackState.add(PlaybackState(processingState: .idle));
+    _instances.remove(this);
   }
 }

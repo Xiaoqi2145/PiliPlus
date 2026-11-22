@@ -27,11 +27,11 @@ void main() {
 
   setUp(() {
     VideoPlayerServiceHandler.resetForTesting();
-    handler = VideoPlayerServiceHandler();
-    handler.enableBackgroundPlay = true;
-    handler.onVideoDetailChange(_TestVideoData(), 1, 'test');
-    handler.beginTransition();
-    handler.endTransition(playing: true);
+    handler = VideoPlayerServiceHandler()
+      ..enableBackgroundPlay = true
+      ..onVideoDetailChange(_TestVideoData(), 1, 'test')
+      ..beginTransition()
+      ..endTransition(playing: true);
   });
 
   tearDown(() {
@@ -42,9 +42,64 @@ void main() {
     await Hive.close();
   });
 
+  test(
+    'a delayed stale pause cannot overwrite a newer playing state',
+    () async {
+      handler
+        ..onUpdateState(
+          PlayerStatus.paused,
+          false,
+          false,
+          position: const Duration(minutes: 5),
+          speed: 1,
+        )
+        ..onUpdateState(
+          PlayerStatus.playing,
+          false,
+          false,
+          position: const Duration(minutes: 5, seconds: 1),
+          speed: 1,
+        );
+
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(
+        handler.playbackState.value.processingState,
+        AudioProcessingState.ready,
+      );
+    },
+  );
+
+  test('completion transition and next play keep playing true', () {
+    handler
+      ..beginTransition()
+      ..onUpdateState(
+        PlayerStatus.completed,
+        false,
+        false,
+        position: const Duration(minutes: 30),
+        speed: 1,
+      )
+      ..onUpdateState(
+        PlayerStatus.playing,
+        false,
+        false,
+        position: Duration.zero,
+        speed: 1,
+      );
+
+    expect(handler.playbackState.value.playing, isTrue);
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.ready,
+    );
+  });
+
   test('successful recovery returns the notification to ready', () {
-    handler.beginTransition();
-    handler.onMediaError();
+    handler
+      ..beginTransition()
+      ..onMediaError();
 
     expect(
       handler.playbackState.value.processingState,
@@ -62,8 +117,9 @@ void main() {
   });
 
   test('failed recovery releases the foreground session', () {
-    handler.beginTransition();
-    handler.endTransition(playing: false);
+    handler
+      ..beginTransition()
+      ..endTransition(playing: false);
 
     expect(
       handler.playbackState.value.processingState,
@@ -73,17 +129,18 @@ void main() {
   });
 
   test('user pause is not turned back into buffering', () async {
-    handler.beginTransition();
-    handler.endTransition(playing: true);
-    handler.pause();
-    handler.onUpdateState(
-      PlayerStatus.paused,
-      false,
-      false,
-      position: const Duration(minutes: 30),
-      speed: 1,
-      debugLabel: 'onVideoPaused',
-    );
+    handler
+      ..beginTransition()
+      ..endTransition(playing: true)
+      ..pause()
+      ..onUpdateState(
+        PlayerStatus.paused,
+        false,
+        false,
+        position: const Duration(minutes: 30),
+        speed: 1,
+        debugLabel: 'onVideoPaused',
+      );
 
     await Future<void>.delayed(const Duration(milliseconds: 400));
 
@@ -95,9 +152,9 @@ void main() {
   });
 
   test('stale playing state after manual pause does not resume', () async {
-    handler.shouldKeepAlive = () => true;
-    handler.onPlay = Future<void>.value;
-    handler.pause();
+    (handler..shouldKeepAlive = () => true)
+      ..onPlay = Future<void>.value
+      ..pause();
 
     handler.onUpdateState(
       PlayerStatus.playing,
@@ -116,14 +173,15 @@ void main() {
   });
 
   test('interruption pause is not overwritten by buffering', () {
-    handler.pauseForInterruption();
-    handler.onUpdateState(
-      PlayerStatus.paused,
-      true,
-      false,
-      position: const Duration(minutes: 30),
-      speed: 1,
-    );
+    handler
+      ..pauseForInterruption()
+      ..onUpdateState(
+        PlayerStatus.paused,
+        true,
+        false,
+        position: const Duration(minutes: 30),
+        speed: 1,
+      );
 
     expect(
       handler.playbackState.value.processingState,

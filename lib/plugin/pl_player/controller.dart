@@ -205,6 +205,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool _autoPlay = false;
   bool _playIntent = false;
   int _playbackIntentGeneration = 0;
+  final PlaybackStateGeneration _stateGeneration = PlaybackStateGeneration();
+  int _focusReleaseGeneration = 0;
 
   /// 媒体源多次重开都失败时的兜底回调：由页面层重新获取播放地址并重建媒体源。
   ///
@@ -235,6 +237,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Timer? _timer;
   int _streamRecoveryGeneration = 0;
   bool _streamRecoveryInProgress = false;
+  DateTime? _playbackStalledSince;
   StreamSubscription? _subForSeek;
   final SeekHandoff _seekHandoff = SeekHandoff();
 
@@ -1187,10 +1190,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Timer? _wakeLockTimer;
 
   void _startWakeLockTimer() {
+    final generation = _stateGeneration.current;
     _wakeLockTimer?.cancel();
     _wakeLockTimer = Timer(
       const Duration(milliseconds: 500),
-      _stopWakeLock,
+      () => _stopWakeLock(generation),
     );
   }
 
@@ -1199,15 +1203,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _wakeLockTimer = null;
   }
 
-  void _stopWakeLock() {
+  void _stopWakeLock(int generation) {
     // 这里只处理屏幕唤醒，不负责自动恢复播放。异常停流由 stream.error 和
     // buffering 监听接管；否则用户暂停后也会被这里重新拉起。
     WakelockPlus.disable();
-    _updatePlaybackState(debugLabel: 'onVideoPaused');
+    // The delayed pause notification is queued work captured at wake-lock
+    // start. A newer play/completion must invalidate both its publication and
+    // its call into the audio session.
+    _updatePlaybackState(
+      debugLabel: 'onVideoPaused',
+      generation: generation,
+    );
   }
 
   void _retryPlaybackAfterInterruption() {
     if (!_shouldRecoverStreamInterruption) return;
+    final generation = _stateGeneration.current;
     unawaited(
       () async {
         try {
@@ -1215,7 +1226,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         } catch (_) {
           // Keep the media-session state recoverable; stream.error owns the
           // address refresh and notification state.
-          _updatePlaybackState();
+          if (_stateGeneration.canApply(generation)) {
+            _updatePlaybackState();
+          }
         }
       }(),
     );
@@ -1224,7 +1237,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool get _shouldRecoverStreamInterruption =>
       _playIntent && isBuffering.value && !playerStatus.isCompleted;
 
-  void _updatePlaybackState({Duration? position, String? debugLabel}) {
+  void _updatePlaybackState({
+    Duration? position,
+    String? debugLabel,
+    int? generation,
+  }) {
+    if (generation != null && !_stateGeneration.canApply(generation)) return;
     videoPlayerServiceHandler?.onUpdateState(
       playerStatus,
       isBuffering.value,
@@ -1240,10 +1258,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void _startListeners(NativePlayer player) {
     assert(_subscriptions == null);
     final stream = player.stream;
+    var eventGeneration = _stateGeneration.next();
     _subscriptions = [
       /// playing
       stream.playing.listen((bool playing) {
+        if (!_stateGeneration.isCurrent(eventGeneration)) return;
         if (playing) {
+          _playbackStalledSince = null;
           playerStatus = .playing;
           videoPlayerServiceHandler?.endTransition(playing: true);
           _stopWakeLockTimer();
@@ -1258,6 +1279,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             }
           }
         } else {
+          // Completion publishes its own terminal state. The playing=false
+          // event immediately before completed must not overwrite it.
+          if (_streamRecoveryInProgress || player.state.completed) {
+            return;
+          }
+          _playbackStalledSince ??= DateTime.now();
+          eventGeneration = _stateGeneration.next();
           // 播放停下（暂停、音频焦点中断、播放完成）意味着长按手势已经结束。
           // 移动端长按期间指针被识别器独占，抬手不会走 onLongPressEnd；桌面端
           // 按空格、或按住 → 时窗口失焦，也都不会回调长按结束。此处不清理的话，
@@ -1282,14 +1310,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
 
       ///completed
-      stream.completed.listen((bool completed) async {
+      stream.completed.listen((bool completed) {
+        if (!_stateGeneration.isCurrent(eventGeneration)) return;
         if (completed) {
+          _playbackStalledSince = null;
+          eventGeneration = _stateGeneration.next();
+          final generation = eventGeneration;
           playerStatus = .completed;
           videoPlayerServiceHandler?.beginTransition();
-          // Abandon focus before notifying the next item.  The session
-          // handler serializes this with a subsequent play request so the
-          // completed item cannot keep focus or release it out of order.
-          await audioSessionHandler?.setActive(false);
           _startWakeLockTimer();
 
           for (final element in _statusListeners) {
@@ -1297,15 +1325,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
 
           makeHeartBeat(-1, type: .completed);
+
+          // Completion and the next-item request must not share an await
+          // chain. The queued focus release is generation-checked but must
+          // never delay publishing completion or the next play request.
+          unawaited(_releaseFocusAfterCompletion(generation));
         }
       }),
 
       /// position
       stream.position.listen((Duration position) {
+        if (!_stateGeneration.isCurrent(eventGeneration)) return;
+        final generation = eventGeneration;
         final posInSeconds = position.inSeconds;
         videoPlayerServiceHandler?.syncPosition(position);
 
-        if (_seekHandoff.acceptPosition(posInSeconds, this.position.value)) {
+        final previousSeconds = this.position.value;
+        if (_stateGeneration.isCurrent(generation) &&
+            _seekHandoff.acceptPosition(posInSeconds, previousSeconds)) {
+          if (posInSeconds != previousSeconds) {
+            _playbackStalledSince = null;
+          }
           this.position.value = posInSeconds;
 
           makeHeartBeat(posInSeconds);
@@ -1316,10 +1356,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }),
       stream.duration.listen((Duration duration) {
+        if (!_stateGeneration.isCurrent(eventGeneration)) return;
         updateDuration(duration);
         _updateIOSPip();
       }),
       stream.buffer.listen((Duration buffer) {
+        if (!_stateGeneration.isCurrent(eventGeneration)) return;
         buffered.value = buffer.inSeconds;
         if (_longPressTraceSession != null) {
           _traceLongPressRate(
@@ -1329,6 +1371,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }),
       stream.buffering.listen((bool buffering) {
+        if (!_stateGeneration.isCurrent(eventGeneration)) return;
+        if (buffering) {
+          _playbackStalledSince ??= DateTime.now();
+        } else {
+          _playbackStalledSince = null;
+        }
         _blockingBufferDetector.update(buffering);
       }),
       if (kDebugMode)
@@ -1357,7 +1405,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
         if (_playIntent) {
           videoPlayerServiceHandler?.onMediaError();
-          _recoverStreamAfterError();
+          unawaited(
+            _recoverStreamAfterError(
+              player,
+              fallbackToNextSourceOnFailure: _hasSustainedPlaybackStall(player),
+            ),
+          );
         }
         if (event.startsWith("Failed to open https://") ||
             event.startsWith("Can not open external file https://") ||
@@ -1379,7 +1432,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
                   '视频链接打开失败，重试中',
                   displayTime: const Duration(milliseconds: 500),
                 );
-                refreshPlayer();
+                final player = _videoPlayerController;
+                if (player != null &&
+                    _hasSustainedPlaybackStall(player, buffering: true)) {
+                  unawaited(_reopenStalledMedia());
+                }
               }
             }),
           );
@@ -1402,7 +1459,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _onBlockingBufferChanged(bool blocking) {
+    final generation = _stateGeneration.current;
     isBuffering.value = blocking;
+    if (blocking) {
+      _playbackStalledSince ??= DateTime.now();
+    }
     if (_longPressTraceSession != null) {
       _traceLongPressRate(blocking ? 'bufferingStart' : 'bufferingEnd');
     }
@@ -1419,25 +1480,54 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         _retryPlaybackAfterInterruption();
         return;
       }
-      if (player != null) _updatePlaybackState();
+      if (player != null) {
+        _updatePlaybackState(generation: generation);
+      }
     }
   }
 
   void _resetBufferingState() {
     _blockingBufferDetector.dispose();
+    _playbackStalledSince = null;
     isBuffering.value = false;
   }
 
-  Future<void> _recoverStreamAfterError() async {
+  bool _hasSustainedPlaybackStall(
+    NativePlayer player, {
+    bool buffering = false,
+  }) {
+    final stalledSince = _playbackStalledSince;
+    return shouldReopenStalledMedia(
+      wantsPlayback: _playIntent,
+      playing: player.state.playing,
+      completed: player.state.completed,
+      buffering: buffering,
+      stalledFor: stalledSince == null
+          ? Duration.zero
+          : DateTime.now().difference(stalledSince),
+    );
+  }
+
+  Future<void> _recoverStreamAfterError(
+    NativePlayer player, {
+    required bool fallbackToNextSourceOnFailure,
+  }) async {
     if (_streamRecoveryInProgress || dataSource is FileSource || !_playIntent) {
       return;
     }
-    final player = _videoPlayerController;
-    if (player == null) return;
+    if (!identical(player, _videoPlayerController)) return;
     _streamRecoveryInProgress = true;
     final playIntentGeneration = _playbackIntentGeneration;
     final generation = ++_streamRecoveryGeneration;
+    final shouldFallback = fallbackToNextSourceOnFailure;
     videoPlayerServiceHandler?.beginTransition();
+
+    bool isCurrentRequest() =>
+        identical(player, _videoPlayerController) &&
+        generation == _streamRecoveryGeneration &&
+        playIntentGeneration == _playbackIntentGeneration &&
+        _playIntent;
+
     var recovered = false;
     try {
       const delays = <Duration>[
@@ -1448,29 +1538,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ];
       for (final delay in delays) {
         await Future<void>.delayed(delay);
-        if (generation != _streamRecoveryGeneration ||
-            playIntentGeneration != _playbackIntentGeneration ||
-            !_playIntent) {
-          return;
-        }
+        if (!isCurrentRequest()) return;
         if (player.state.playing) {
           recovered = true;
           break;
         }
         // 每次重试都为过渡态续命，避免恢复过程被过渡期上限判死
         videoPlayerServiceHandler?.extendTransition();
-        try {
-          await refreshPlayer();
-          if (player.state.playing) {
-            recovered = true;
-            return;
-          }
-        } catch (_) {}
+        if (shouldFallback && _hasSustainedPlaybackStall(player)) {
+          try {
+            await refreshPlayer();
+            if (player.state.playing) {
+              recovered = true;
+              return;
+            }
+          } catch (_) {}
+        }
       }
       // 反复重开同一地址仍失败：多半是 CDN 地址已过期，交给页面层重取
-      if (generation == _streamRecoveryGeneration &&
-          playIntentGeneration == _playbackIntentGeneration &&
-          _playIntent) {
+      if (isCurrentRequest() && shouldFallback) {
         recovered = await onMediaSourceExpired?.call() ?? false;
       }
       // queryVideoUrl 返回 true 只表示新地址已交给 playerInit；播放器开始
@@ -1479,9 +1565,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (recovered && !player.state.playing) {
         for (var i = 0; i < 5; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 250));
-          if (player.state.playing ||
-              !_playIntent ||
-              playIntentGeneration != _playbackIntentGeneration) {
+          if (player.state.playing || !isCurrentRequest()) {
             break;
           }
           videoPlayerServiceHandler?.extendTransition();
@@ -1491,7 +1575,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     } finally {
       if (generation == _streamRecoveryGeneration) {
         _streamRecoveryInProgress = false;
-        if (playIntentGeneration != _playbackIntentGeneration || !_playIntent) {
+        if (!isCurrentRequest()) {
           videoPlayerServiceHandler?.endTransition(playing: false);
         } else if (recovered) {
           videoPlayerServiceHandler?.resumeFromMediaError();
@@ -1505,6 +1589,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       }
     }
+  }
+
+  Future<void> _reopenStalledMedia() async {
+    if (_streamRecoveryInProgress) return;
+    try {
+      await refreshPlayer();
+    } catch (_) {}
+  }
+
+  /// Release the completed item's focus without coupling completion and the
+  /// next-item request. If a new play has already advanced the state
+  /// generation, its queued focus request owns the session.
+  Future<void> _releaseFocusAfterCompletion(int generation) async {
+    final focusRelease = ++_focusReleaseGeneration;
+    if (!_stateGeneration.isCurrent(generation)) return;
+    try {
+      await audioSessionHandler?.setActive(false);
+    } catch (_) {
+      // Focus loss is best-effort; the next play request must still proceed.
+    }
+    if (focusRelease != _focusReleaseGeneration) return;
   }
 
   /// 移除事件监听

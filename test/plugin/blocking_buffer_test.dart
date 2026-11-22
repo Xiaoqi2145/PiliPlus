@@ -2,6 +2,86 @@ import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('PlaybackStateGeneration', () {
+    test(
+      'a newer state invalidates every callback from the previous state',
+      () {
+        final generation = PlaybackStateGeneration();
+        final completed = generation.next();
+        final nextPlay = generation.next();
+
+        expect(generation.isCurrent(completed), isFalse);
+        expect(generation.canApply(completed), isFalse);
+        expect(generation.isCurrent(nextPlay), isTrue);
+        expect(generation.canApply(nextPlay), isTrue);
+      },
+    );
+
+    test('stale completion cannot publish after a new play request', () {
+      final generation = PlaybackStateGeneration();
+      final completion = generation.next();
+      final play = generation.next();
+
+      var publishedPlaying = false;
+      if (generation.canApply(play)) publishedPlaying = true;
+      if (generation.canApply(completion)) publishedPlaying = false;
+
+      expect(publishedPlaying, isTrue);
+      expect(generation.current, play);
+    });
+  });
+
+  group('shouldReopenStalledMedia', () {
+    test('does not reopen healthy playback after a transient error event', () {
+      expect(
+        shouldReopenStalledMedia(
+          wantsPlayback: true,
+          playing: true,
+          completed: false,
+          buffering: false,
+          stalledFor: const Duration(seconds: 3),
+        ),
+        isFalse,
+      );
+    });
+
+    test('does not reopen while playback is still buffering', () {
+      expect(
+        shouldReopenStalledMedia(
+          wantsPlayback: true,
+          playing: false,
+          completed: false,
+          buffering: true,
+          stalledFor: const Duration(seconds: 3),
+        ),
+        isFalse,
+      );
+    });
+
+    test('reopens only after playback has actually stayed stalled', () {
+      expect(
+        shouldReopenStalledMedia(
+          wantsPlayback: true,
+          playing: false,
+          completed: false,
+          buffering: false,
+          stalledFor: const Duration(milliseconds: 1499),
+        ),
+        isFalse,
+      );
+      expect(
+        shouldReopenStalledMedia(
+          wantsPlayback: true,
+          playing: false,
+          completed: false,
+          buffering: false,
+          stalledFor: const Duration(milliseconds: 1500),
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('isBlockingBufferState', () {
     test('does not block healthy playback when core-idle briefly reports buffering', () {
       expect(

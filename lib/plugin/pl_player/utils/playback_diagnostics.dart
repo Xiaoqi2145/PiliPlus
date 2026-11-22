@@ -112,6 +112,45 @@ double _rounded(double value, int digits) {
 
 enum _BlockingBufferReason { none, cachePause, sustainedIdle }
 
+/// Monotonic ownership token for asynchronous playback state changes.
+///
+/// A media stream can emit `playing=false`, `completed=true` and buffering
+/// callbacks after a newer play/pause/transition request has already started.
+/// Each accepted state change starts a new generation. Work captured under an
+/// older generation may finish, but must not publish over the newer state.
+class PlaybackStateGeneration {
+  int _generation = 0;
+
+  int get current => _generation;
+
+  /// Invalidate all callbacks that captured the previous generation.
+  int next() => ++_generation;
+
+  bool isCurrent(int generation) => generation == _generation;
+
+  /// A callback may publish only while its generation is still the newest.
+  bool canApply(int generation) => generation == _generation;
+}
+
+/// Network failures are often emitted repeatedly after media_kit has already
+/// recovered on its own. Reopening the current URL for every event tears down
+/// the healthy surface and produces a short black frame. Recovery should only
+/// escalate after playback has remained stalled for a sustained interval.
+bool shouldReopenStalledMedia({
+  required bool wantsPlayback,
+  required bool playing,
+  required bool completed,
+  required bool buffering,
+  required Duration stalledFor,
+  Duration minimumStall = const Duration(milliseconds: 1500),
+}) {
+  return wantsPlayback &&
+      !playing &&
+      !completed &&
+      !buffering &&
+      stalledFor >= minimumStall;
+}
+
 /// mpv exposes both `paused-for-cache` and `core-idle` through media_kit's
 /// distinct `stream.buffering`. A seek can emit `core-idle` before
 /// `paused-for-cache` turns on, so the later property change does not emit

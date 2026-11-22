@@ -15,4 +15,26 @@ void main() {
       isTrue,
     );
   });
+
+  test('an in-flight completion focus release never owns a new play', () {
+    var latest = 1;
+    final completionRelease = latest;
+    latest += 1;
+    final nextPlay = latest;
+
+    expect(
+      shouldApplyAudioFocusRequest(
+        requestGeneration: completionRelease,
+        latestGeneration: latest,
+      ),
+      isFalse,
+    );
+    expect(
+      shouldApplyAudioFocusRequest(
+        requestGeneration: nextPlay,
+        latestGeneration: latest,
+      ),
+      isTrue,
+    );
+  });
 }
