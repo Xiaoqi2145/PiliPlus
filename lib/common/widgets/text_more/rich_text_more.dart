@@ -1,51 +1,20 @@
 import 'package:PiliPlus/common/widgets/text_more/paragraph_more.dart';
 import 'package:material_ui/material_ui.dart';
 
-class RichTextMore extends RichText {
-  RichTextMore({
+class RichTextMore extends SingleChildRenderObjectWidget {
+  const RichTextMore({
     super.key,
-    required super.text,
-    super.textAlign,
-    super.textDirection,
-    super.softWrap,
-    super.overflow,
-    // ignore: deprecated_member_use
-    super.textScaleFactor,
-    super.textScaler,
-    super.maxLines,
-    super.locale,
-    super.strutStyle,
-    super.textWidthBasis,
-    super.textHeightBehavior,
-    super.selectionRegistrar,
-    super.selectionColor,
+    required RichText child,
     required this.primary,
     this.onShowMore,
-  });
+  }) : super(child: child);
 
   final Color primary;
-
   final VoidCallback? onShowMore;
 
   @override
   RenderParagraphMore createRenderObject(BuildContext context) {
-    return RenderParagraphMore(
-      text,
-      textAlign: textAlign,
-      textDirection: textDirection ?? Directionality.of(context),
-      softWrap: softWrap,
-      overflow: overflow,
-      textScaler: textScaler,
-      maxLines: maxLines,
-      strutStyle: strutStyle,
-      textWidthBasis: textWidthBasis,
-      textHeightBehavior: textHeightBehavior,
-      locale: locale ?? Localizations.maybeLocaleOf(context),
-      registrar: selectionRegistrar,
-      selectionColor: selectionColor,
-      primary: primary,
-      onShowMore: onShowMore,
-    );
+    return RenderParagraphMore(primary, onShowMore);
   }
 
   @override
@@ -54,19 +23,7 @@ class RichTextMore extends RichText {
     RenderParagraphMore renderObject,
   ) {
     renderObject
-      ..setText((text: text, primary: primary))
-      ..textAlign = textAlign
-      ..textDirection = textDirection ?? Directionality.of(context)
-      ..softWrap = softWrap
-      ..overflow = overflow
-      ..textScaler = textScaler
-      ..maxLines = maxLines
-      ..strutStyle = strutStyle
-      ..textWidthBasis = textWidthBasis
-      ..textHeightBehavior = textHeightBehavior
-      ..locale = locale ?? Localizations.maybeLocaleOf(context)
-      ..registrar = selectionRegistrar
-      ..selectionColor = selectionColor
+      ..primary = primary
       ..onShowMore = onShowMore;
   }
 }
