@@ -1049,6 +1049,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
     // 新播放器实例没有旧的 alimiter af 链，音量增益缓存必须复位。
     resetVolumeFilterCache();
+    // 桌面端 >100% 的音量必须在建播放器时就换算成 alimiter 增益：初始化选项
+    // 里的 volume 是直接乘在 PCM 样值上的三次方曲线（200% 即 8 倍），不下发
+    // 限幅链的话，B 站接近满刻度的音源在开机第一次出声时就会削波，也会让
+    // 音量均衡的目标响度失去意义。
+    if (PlatformUtils.isDesktop) {
+      await setVolumeCapped(player, volume.value);
+    }
     _seekHandoff.reset();
 
     assert(_videoController == null);

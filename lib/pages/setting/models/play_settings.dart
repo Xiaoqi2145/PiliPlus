@@ -42,7 +42,7 @@ List<SettingsModel> get playSettings => [
       title: '倾斜角度阈值',
       getSubtitle: () => '当前:「${Pref.angleDegrees}°」',
     ),
-  if (kDebugMode || Platform.isAndroid)
+  if (Platform.isAndroid || PlatformUtils.isDesktop || kDebugMode) ...[
     NormalModel(
       title: '音量均衡',
       leading: const Icon(Icons.multitrack_audio),
@@ -61,6 +61,14 @@ List<SettingsModel> get playSettings => [
       },
       onTap: audioNormalization,
     ),
+    NormalModel(
+      title: '目标响度',
+      leading: const Icon(Icons.graphic_eq),
+      getSubtitle: () =>
+          '当前:「${AudioNormalization.formatTargetI(Pref.audioNormalizationTargetI)} LUFS」\n可调 ${AudioNormalization.minTargetI.toInt()} ~ ${AudioNormalization.maxTargetI.toInt()} LUFS，仅 loudnorm 生效',
+      onTap: _showTargetLoudnessDialog,
+    ),
+  ],
   NormalModel(
     title: '超分辨率',
     leading: const Icon(Icons.stay_current_landscape_outlined),
@@ -577,6 +585,31 @@ Future<void> _showSuperResolutionDialog(
     await GStorage.setting.put(
       SettingBoxKey.superResolutionType,
       res.index,
+    );
+    setState();
+  }
+}
+
+Future<void> _showTargetLoudnessDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final res = await showDialog<double>(
+    context: context,
+    builder: (context) => SliderDialog(
+      title: const Text('目标响度'),
+      min: AudioNormalization.minTargetI,
+      max: AudioNormalization.maxTargetI,
+      divisions: 24,
+      precise: 1,
+      value: Pref.audioNormalizationTargetI,
+      suffix: ' LUFS',
+    ),
+  );
+  if (res != null) {
+    await GStorage.setting.put(
+      SettingBoxKey.audioNormalizationTargetI,
+      res.toPrecision(1),
     );
     setState();
   }

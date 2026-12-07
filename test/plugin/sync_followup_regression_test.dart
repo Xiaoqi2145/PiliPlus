@@ -3,11 +3,13 @@ import 'dart:io';
 
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/audio_normalization.dart';
+import 'package:PiliPlus/models/video/play/url.dart' show Volume;
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 
@@ -136,6 +138,91 @@ void main() {
       expect(filter.appliedAf, isNull);
       final again = filter.apply(2.0);
       expect(again.afChange, isNotNull, reason: 'new Player has no af chain');
+    });
+  });
+
+  group('AudioNormalization', () {
+    test('target loudness is clamped to the -20..-8 LUFS window', () {
+      expect(
+        AudioNormalization.clampTargetI(-30),
+        AudioNormalization.minTargetI,
+      );
+      expect(
+        AudioNormalization.clampTargetI(-4),
+        AudioNormalization.maxTargetI,
+      );
+      expect(AudioNormalization.clampTargetI(-13), -13);
+      expect(
+        AudioNormalization.clampTargetI(null),
+        AudioNormalization.defaultTargetI,
+      );
+      expect(
+        AudioNormalization.clampTargetI(double.nan),
+        AudioNormalization.defaultTargetI,
+      );
+    });
+
+    test('formatTargetI keeps integers and half steps readable', () {
+      expect(AudioNormalization.formatTargetI(-16), '-16');
+      expect(AudioNormalization.formatTargetI(-13.5), '-13.5');
+    });
+
+    test('target loudness overrides I while keeping other params', () async {
+      // 服务器没有 loudnorm 数据时走 fallback 预设，这里让它也用 loudnorm。
+      await GStorage.setting.put(SettingBoxKey.fallbackNormalization, '2');
+      addTearDown(
+        () => GStorage.setting.put(SettingBoxKey.fallbackNormalization, '0'),
+      );
+      final param = AudioNormalization.parse(
+        null,
+        AudioNormalization.loudnorm.param,
+        targetI: -13,
+      );
+      expect(param, contains('I=-13'));
+      expect(param, contains('LRA=11'));
+      expect(param, contains('TP=-1.5'));
+    });
+
+    test('custom loudnorm params take the target loudness', () async {
+      await GStorage.setting.put(SettingBoxKey.fallbackNormalization, '2');
+      addTearDown(
+        () => GStorage.setting.put(SettingBoxKey.fallbackNormalization, '0'),
+      );
+      final param = AudioNormalization.parse(
+        null,
+        'loudnorm=I=-16:LRA=11:TP=-1.5',
+        targetI: -9.5,
+      );
+      expect(param, contains('I=-9.5'));
+      expect(param, isNot(contains('I=-16')));
+    });
+
+    test('dynaudnorm is left untouched by the target loudness', () {
+      final param = AudioNormalization.parse(
+        null,
+        AudioNormalization.dynaudnorm.param,
+        targetI: -13,
+      );
+      expect(param, AudioNormalization.dynaudnorm.param);
+    });
+
+    test('server volume keeps its measured data and takes the new target', () {
+      final volume = Volume(
+        measuredI: -21,
+        measuredLra: 7,
+        measuredTp: -1,
+        measuredThreshold: -34,
+        targetOffset: 0,
+        targetI: -16,
+        targetTp: -1.5,
+      );
+      final param = AudioNormalization.parse(
+        volume,
+        AudioNormalization.loudnorm.param,
+        targetI: -13,
+      );
+      expect(param, contains('I=-13'));
+      expect(param, contains('measured_I=-21'));
     });
   });
 

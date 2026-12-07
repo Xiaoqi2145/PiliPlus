@@ -4,6 +4,7 @@ import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recogniz
     show deviceTouchSlop;
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/http/constants.dart';
+import 'package:PiliPlus/models/common/audio_normalization.dart';
 import 'package:PiliPlus/models/common/bar_hide_type.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
@@ -506,6 +507,16 @@ abstract final class Pref {
 
   static String get fallbackNormalization =>
       _setting.get(SettingBoxKey.fallbackNormalization, defaultValue: '0');
+
+  /// 音量均衡的目标响度（LUFS），Android 与桌面端共用，读数统一收敛到
+  /// -20 ~ -8 区间，避免历史或手改配置写出 loudnorm 无法接受的值。
+  static double get audioNormalizationTargetI =>
+      AudioNormalization.clampTargetI(
+        _setting.get(
+          SettingBoxKey.audioNormalizationTargetI,
+          defaultValue: AudioNormalization.defaultTargetI,
+        ),
+      );
 
   static SuperResolutionType get superResolutionType {
     SuperResolutionType? superResolutionType;

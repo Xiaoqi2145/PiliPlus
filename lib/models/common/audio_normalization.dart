@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:PiliPlus/models/video/play/url.dart' show Volume;
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:media_kit/media_kit.dart' show Player;
 
@@ -16,6 +17,27 @@ enum AudioNormalization {
   final String title;
   final String param;
   const AudioNormalization(this.title, [this.param = '']);
+
+  /// 目标响度可调范围（LUFS），对应 FFmpeg loudnorm 的 I 参数。
+  static const double minTargetI = -20;
+  static const double maxTargetI = -8;
+
+  /// 默认目标响度，与 [loudnorm] 预设里的 I=-16 保持一致。
+  static const double defaultTargetI = -16;
+
+  /// 把任意输入收敛到 [minTargetI]~[maxTargetI]；非法值回落到默认值。
+  static double clampTargetI(num? value) {
+    if (value == null || !value.isFinite) return defaultTargetI;
+    return value.toDouble().clamp(minTargetI, maxTargetI);
+  }
+
+  /// 展示用文本：整数不带小数点，半档显示一位小数。
+  static String formatTargetI(num? value) {
+    final target = clampTargetI(value);
+    return target == target.roundToDouble()
+        ? target.toStringAsFixed(0)
+        : target.toStringAsFixed(1);
+  }
 
   static String getTitleFromConfig(String config) => switch (config) {
     '0' => disable.title,
@@ -33,36 +55,75 @@ enum AudioNormalization {
 
   static final loudnormRegExp = RegExp('loudnorm=([^,]+)');
 
-  static String parse(Volume? volume, String param) {
+  /// [targetI] 是用户设定的目标响度（LUFS），只对 loudnorm 生效；
+  /// 回退参数不是 loudnorm（例如 dynaudnorm 或禁用）时保持原样。
+  static String parse(
+    Volume? volume,
+    String param, {
+    num? targetI,
+  }) {
+    final i = targetI == null ? null : clampTargetI(targetI);
     if (volume != null && volume.isNotEmpty) {
+      return param.replaceFirstMapped(loudnormRegExp, (match) {
+        final config = _parseParam(match.group(1)!);
+        if (i != null) config['i'] = i;
+        return 'loudnorm=${volume.format(config)}';
+      });
+    }
+    final fallback = getParamFromConfig(Pref.fallbackNormalization);
+    if (i != null && loudnormRegExp.hasMatch(fallback)) {
       return param.replaceFirstMapped(
         loudnormRegExp,
-        (i) =>
-            'loudnorm=${volume.format(
-              Map.fromEntries(
-                i.group(1)!.split(':').map((item) {
-                  final parts = item.split('=');
-                  return MapEntry(parts[0].toLowerCase(), num.parse(parts[1]));
-                }),
-              ),
-            )}',
-      );
-    } else {
-      return param.replaceFirst(
-        loudnormRegExp,
-        AudioNormalization.getParamFromConfig(Pref.fallbackNormalization),
+        (_) => fallback.replaceFirstMapped(
+          loudnormRegExp,
+          (fb) => 'loudnorm=${_withTargetI(fb.group(1)!, i)}',
+        ),
       );
     }
+    return param.replaceFirst(loudnormRegExp, fallback);
+  }
+
+  /// 解析 loudnorm 的参数串（`I=-16:LRA=11:TP=-1.5`）。
+  static Map<String, num> _parseParam(String raw) {
+    final config = <String, num>{};
+    for (final item in raw.split(':')) {
+      final index = item.indexOf('=');
+      if (index <= 0) continue;
+      final value = num.tryParse(item.substring(index + 1));
+      if (value == null) continue;
+      config[item.substring(0, index).toLowerCase()] = value;
+    }
+    return config;
+  }
+
+  /// 只替换（或补上）I= 这一项，其它参数原样保留。
+  static String _withTargetI(String raw, num targetI) {
+    final parts = [
+      'I=${formatTargetI(targetI)}',
+      ...raw
+          .split(':')
+          .where((item) => item.split('=').first.toLowerCase() != 'i'),
+    ];
+    return parts.join(':');
   }
 }
 
 mixin AudioNormalizationMixin {
   late final _audioNormalization = Pref.audioNormalization;
+
+  /// Android 与桌面端都支持 `lavfi-complex`（两端的 libmpv 都带 loudnorm），
+  /// 是否生效只取决于用户有没有在设置里关掉音量均衡；iOS 的 libmpv 未验证，
+  /// 仍然保持与旧版一致的关闭状态。
   late final enableAudioNormalization =
-      Platform.isAndroid && _audioNormalization != '0';
+      (Platform.isAndroid || PlatformUtils.isDesktop) &&
+      _audioNormalization != '0';
+
   late final _param = AudioNormalization.getParamFromConfig(
     _audioNormalization,
   );
+
+  /// 目标响度每次建源时重新读取，改设置后下一个视频/下一集即可生效。
+  double get _targetI => Pref.audioNormalizationTargetI;
 
   static const _kNormalizationKey = 'lavfi-complex';
 
@@ -71,7 +132,11 @@ mixin AudioNormalizationMixin {
     Map<String, String>? map,
   }) {
     if (!enableAudioNormalization) return map;
-    var audioNormalization = AudioNormalization.parse(volume, _param);
+    var audioNormalization = AudioNormalization.parse(
+      volume,
+      _param,
+      targetI: _targetI,
+    );
     if (audioNormalization.isEmpty) return map;
     audioNormalization = '"[aid1] $audioNormalization [ao]"';
     if (map != null) {
