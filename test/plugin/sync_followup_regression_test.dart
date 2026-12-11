@@ -206,23 +206,132 @@ void main() {
       expect(param, AudioNormalization.dynaudnorm.param);
     });
 
-    test('server volume keeps its measured data and takes the new target', () {
-      final volume = Volume(
-        measuredI: -21,
-        measuredLra: 7,
-        measuredTp: -1,
-        measuredThreshold: -34,
-        targetOffset: 0,
-        targetI: -16,
-        targetTp: -1.5,
-      );
-      final param = AudioNormalization.parse(
-        volume,
+    Volume measurement({
+      num loudness = -21,
+      num peak = -9,
+      num range = 7,
+      num threshold = -34,
+      num offset = 0,
+    }) => Volume(
+      measuredI: loudness,
+      measuredTp: peak,
+      measuredLra: range,
+      measuredThreshold: threshold,
+      targetOffset: offset,
+      targetI: -16,
+      targetTp: -1.5,
+    );
+
+    Map<String, String> staticGainOptions(String filter) {
+      expect(filter, startsWith('alimiter='));
+      expect(filter, isNot(contains(',')), reason: 'no extra gain stage');
+      return {
+        for (final option in filter.substring('alimiter='.length).split(':'))
+          option.split('=').first: option.split('=').last,
+      };
+    }
+
+    test('a reachable target applies the requested fixed gain', () {
+      final filter = AudioNormalization.parse(
+        measurement(offset: 3.25),
         AudioNormalization.loudnorm.param,
-        targetI: -13,
+        targetI: -16,
       );
-      expect(param, contains('I=-13'));
-      expect(param, contains('measured_I=-21'));
+      final options = staticGainOptions(filter);
+      // -16 - (-21) = 5 dB; server target_offset must not change it.
+      expect(double.parse(options['level_in']!), closeTo(1.77827941, 1e-8));
+      expect(double.parse(options['limit']!), closeTo(0.84139514, 1e-8));
+      expect(options['level'], '0');
+      expect(options['latency'], '1');
+    });
+
+    for (final target in [-12, -8]) {
+      test('target $target LUFS stops at the available peak headroom', () {
+        final options = staticGainOptions(
+          AudioNormalization.parse(
+            measurement(),
+            AudioNormalization.loudnorm.param,
+            targetI: target,
+          ),
+        );
+        // Desired gain is 9 or 13 dB. Both stop at -1.5 - (-9) - 0.3 = 7.2 dB.
+        final gain = double.parse(options['level_in']!);
+        expect(gain, closeTo(2.29086765, 1e-8));
+        expect(gain * 0.35481339, lessThan(double.parse(options['limit']!)));
+      });
+    }
+
+    test('high targets still rise with enough headroom', () {
+      for (final (target, gain) in [(-12, 1.0), (-8, 1.58489319)]) {
+        final options = staticGainOptions(
+          AudioNormalization.parse(
+            measurement(loudness: -12, peak: -6),
+            AudioNormalization.loudnorm.param,
+            targetI: target,
+          ),
+        );
+        expect(double.parse(options['level_in']!), closeTo(gain, 1e-8));
+      }
+    });
+
+    test('zero LRA or sentinel threshold cannot force dynamic loudnorm', () {
+      final options = staticGainOptions(
+        AudioNormalization.parse(
+          measurement(peak: 0, range: 0, threshold: -70),
+          AudioNormalization.loudnorm.param,
+          targetI: -8,
+        ),
+      );
+      expect(double.parse(options['level_in']!), closeTo(0.81283052, 1e-8));
+    });
+
+    test('a custom ceiling is applied to the fixed gain', () {
+      final options = staticGainOptions(
+        AudioNormalization.parse(
+          measurement(),
+          'loudnorm=I=-8:TP=-3',
+        ),
+      );
+      expect(double.parse(options['level_in']!), closeTo(1.92752491, 1e-8));
+      expect(double.parse(options['limit']!), closeTo(0.70794578, 1e-8));
+    });
+
+    test('explicitly dynamic custom loudnorm still takes the target', () {
+      final filter = AudioNormalization.parse(
+        measurement(),
+        'loudnorm=I=-16:linear=false:TP=-2',
+        targetI: -8,
+      );
+      expect(filter, 'loudnorm=I=-8:linear=false:TP=-2');
+    });
+
+    test('unusable measurements use the configured fallback', () async {
+      await GStorage.setting.put(SettingBoxKey.fallbackNormalization, '1');
+      addTearDown(
+        () => GStorage.setting.put(SettingBoxKey.fallbackNormalization, '0'),
+      );
+      for (final volume in [
+        measurement(loudness: 0),
+        measurement(peak: double.nan),
+        measurement(peak: double.negativeInfinity),
+      ]) {
+        expect(
+          AudioNormalization.parse(
+            volume,
+            AudioNormalization.loudnorm.param,
+            targetI: -8,
+          ),
+          AudioNormalization.dynaudnorm.param,
+        );
+      }
+    });
+
+    test('disabled fallback removes loudnorm without a dangling separator', () {
+      const other = 'equalizer=f=1000:g=1';
+      final loudnorm = AudioNormalization.loudnorm.param;
+      for (final chain in ['$loudnorm,$other', '$other,$loudnorm']) {
+        expect(AudioNormalization.parse(null, chain, targetI: -8), other);
+      }
     });
   });
 

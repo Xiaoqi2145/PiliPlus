@@ -65,7 +65,7 @@ List<SettingsModel> get playSettings => [
       title: '目标响度',
       leading: const Icon(Icons.graphic_eq),
       getSubtitle: () =>
-          '当前:「${AudioNormalization.formatTargetI(Pref.audioNormalizationTargetI)} LUFS」\n可调 ${AudioNormalization.minTargetI.toInt()} ~ ${AudioNormalization.maxTargetI.toInt()} LUFS，仅 loudnorm 生效',
+          '当前:「${AudioNormalization.formatTargetI(Pref.audioNormalizationTargetI)} LUFS」\n可调 ${AudioNormalization.minTargetI.toInt()} ~ ${AudioNormalization.maxTargetI.toInt()} LUFS，仅 loudnorm 生效；有测量数据时，峰值余量不足则降低实际响度',
       onTap: _showTargetLoudnessDialog,
     ),
   ],

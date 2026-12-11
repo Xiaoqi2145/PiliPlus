@@ -1,5 +1,3 @@
-import 'dart:math' show max, min;
-
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
@@ -395,9 +393,10 @@ class Volume {
 
   // final MultiSceneArgs? multiSceneArgs;
 
-  // FFmpeg loudnorm 滤镜的标准有效范围（https://ffmpeg.org/ffmpeg-filters.html#loudnorm）
-  static const double minTpValue = -9.0;
-  static const double maxTpValue = 0.0;
+  /// 静态增益只需要综合响度和真峰值，不依赖 LRA 或门限。
+  /// 真峰值缺省为 0 时按满刻度计算，不假设还有可用余量。
+  bool get hasLoudnessMeasurement =>
+      measuredI >= -99 && measuredI < 0 && measuredTp >= -99 && measuredTp < 99;
 
   factory Volume.fromJson(Map<String, dynamic> json) {
     return Volume(
@@ -429,31 +428,4 @@ class Volume {
     } catch (_) {}
     return null;
   }
-
-  String format(Map<String, num> config) {
-    final lra = max(config['lra'] ?? 11, measuredLra);
-    num i = config['i'] ?? targetI;
-    final tp = min(
-      config['tp'] ?? targetTp,
-      measuredTp,
-    ).clamp(minTpValue, maxTpValue);
-    final offset = config['offset'] ?? targetOffset;
-    num measuredI = this.measuredI;
-    if (measuredI > 0) {
-      i -= measuredI;
-      measuredI = 0;
-    }
-    num measuredThreshold = this.measuredThreshold;
-    if (measuredThreshold > 0) {
-      measuredThreshold = 0;
-    }
-
-    return 'LRA=$lra:I=$i:TP=$tp:offset=$offset:linear=true:measured_I=$measuredI:measured_LRA=$measuredLra:measured_TP=$measuredTp:measured_thresh=$measuredThreshold';
-  }
-
-  bool get isNotEmpty =>
-      measuredI != 0 ||
-      measuredLra != 0 ||
-      measuredTp != 0 ||
-      measuredThreshold != 0;
 }

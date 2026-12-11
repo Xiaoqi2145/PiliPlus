@@ -54,6 +54,11 @@ enum AudioNormalization {
   };
 
   static final loudnormRegExp = RegExp('loudnorm=([^,]+)');
+  static final _dynamicLoudnorm = RegExp(
+    r'(?:^|:)linear=(?:0|false|no|off)(?=:|$)',
+    caseSensitive: false,
+  );
+  static const _peakHeadroomDb = 0.3;
 
   /// [targetI] 是用户设定的目标响度（LUFS），只对 loudnorm 生效；
   /// 回退参数不是 loudnorm（例如 dynaudnorm 或禁用）时保持原样。
@@ -62,25 +67,66 @@ enum AudioNormalization {
     String param, {
     num? targetI,
   }) {
+    final match = loudnormRegExp.firstMatch(param);
+    if (match == null) return param;
+
     final i = targetI == null ? null : clampTargetI(targetI);
-    if (volume != null && volume.isNotEmpty) {
-      return param.replaceFirstMapped(loudnormRegExp, (match) {
-        final config = _parseParam(match.group(1)!);
-        if (i != null) config['i'] = i;
-        return 'loudnorm=${volume.format(config)}';
-      });
+    final raw = match.group(1)!;
+    if (_dynamicLoudnorm.hasMatch(raw)) {
+      return i == null
+          ? param
+          : param.replaceRange(
+              match.start,
+              match.end,
+              'loudnorm=${_withTargetI(raw, i)}',
+            );
     }
-    final fallback = getParamFromConfig(Pref.fallbackNormalization);
-    if (i != null && loudnormRegExp.hasMatch(fallback)) {
-      return param.replaceFirstMapped(
+    if (volume != null && volume.hasLoudnessMeasurement) {
+      final config = _parseParam(raw);
+      final filter = _measuredGain(volume, config, i);
+      if (filter != null) {
+        return param.replaceRange(match.start, match.end, filter);
+      }
+    }
+
+    var fallback = getParamFromConfig(Pref.fallbackNormalization);
+    if (i != null) {
+      fallback = fallback.replaceFirstMapped(
         loudnormRegExp,
-        (_) => fallback.replaceFirstMapped(
-          loudnormRegExp,
-          (fb) => 'loudnorm=${_withTargetI(fb.group(1)!, i)}',
-        ),
+        (fb) => 'loudnorm=${_withTargetI(fb.group(1)!, i)}',
       );
     }
-    return param.replaceFirst(loudnormRegExp, fallback);
+    var start = match.start;
+    var end = match.end;
+    if (fallback.isEmpty) {
+      // 移除 loudnorm 时也删掉一个相邻的逗号，避免留下空滤镜。
+      if (start > 0 && param[start - 1] == ',') {
+        start--;
+      } else if (end < param.length && param[end] == ',') {
+        end++;
+      }
+    }
+    return param.replaceRange(start, end, fallback);
+  }
+
+  static String? _measuredGain(
+    Volume volume,
+    Map<String, num> config,
+    double? targetI,
+  ) {
+    final i = targetI ?? (config['i'] ?? volume.targetI).toDouble();
+    if (!i.isFinite || i < -70 || i > -5) return null;
+    final configuredTp = config['tp'] ?? volume.targetTp;
+    if (!configuredTp.isFinite) return null;
+    final tp = configuredTp.clamp(-9.0, 0.0);
+    final peakBudget = tp - _peakHeadroomDb - volume.measuredTp;
+    final gainDb = math.min(i - volume.measuredI, peakBudget);
+    final gain = math.min(math.pow(10, gainDb / 20), 64);
+    // Android 的精简 FFmpeg 没有 volume；alimiter 在阈值以下只乘固定增益。
+    // level=0 关闭自动补偿，latency=1 补偿 lookahead delay。
+    if (gain < 1 / 64) return null;
+    final limit = math.pow(10, tp / 20);
+    return 'alimiter=level_in=${gain.toStringAsFixed(8)}:limit=${limit.toStringAsFixed(8)}:level=0:latency=1';
   }
 
   /// 解析 loudnorm 的参数串（`I=-16:LRA=11:TP=-1.5`）。
@@ -210,13 +256,15 @@ class VolumeGainFilter {
 
   /// [volume] > 1.0 时返回防削波的增益滤镜串，否则返回 null。
   ///
-  /// level=0 关闭 alimiter 的自动电平（不做归一化），limit=1 即 0dBFS。
+  /// level=0 关闭 alimiter 的自动电平；手动增益仍可触发限幅。
   /// 增益按 0.5dB 取整，值未变化时跳过重建滤镜链。
   static String? _boostAf(double volume) {
     if (volume <= 1.0) return null;
     // mpv 的音量是三次方曲线：gain = v^3
     final db = (60 * math.log(volume) / math.ln10 * 2).round() / 2;
     final gain = math.pow(10, db / 20).toDouble();
-    return 'alimiter=level_in=${gain.toStringAsFixed(3)}:limit=1:level=0';
+    // limit 是采样峰值上限，留一点余量以减少采样间过冲。
+    final limit = math.pow(10, -1.1 / 20);
+    return 'alimiter=level_in=${gain.toStringAsFixed(3)}:limit=${limit.toStringAsFixed(4)}:level=0';
   }
 }
