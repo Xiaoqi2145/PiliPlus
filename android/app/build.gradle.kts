@@ -91,6 +91,29 @@ android {
     }
 }
 
+// Rebuild only the mpv player core; the existing verified media_kit JAR
+// supplies FFmpeg, dav1d, libass and libplacebo for each target ABI.
+val coreDir = layout.buildDirectory.dir("pilimpv").get().asFile
+val mpvSource = rootProject.file("mpv")
+val mediaJars = rootProject.layout.buildDirectory.dir("media_kit_libs_android_video/output")
+val sdkDir = androidComponents.sdkComponents.sdkDirectory.get().asFile
+val platforms = providers.gradleProperty("target-platform").getOrElse("android-arm,android-arm64,android-x64")
+val buildPlayerCore = tasks.register<Exec>("buildPlayerCore") {
+    inputs.files(fileTree(mpvSource) { include("*.py", "*.patch", "*.h") })
+    inputs.dir(mediaJars)
+    inputs.property("platforms", platforms)
+    inputs.property("ndk", flutter.ndkVersion)
+    outputs.dir(coreDir.resolve("jni"))
+    workingDir(coreDir)
+    doFirst { coreDir.mkdirs() }
+    commandLine(
+        if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
+        mpvSource.resolve("build.py"), sdkDir, flutter.ndkVersion, mediaJars.get().asFile, platforms,
+    )
+}
+android.sourceSets.getByName("main").jniLibs.srcDir(coreDir.resolve("jni"))
+tasks.named("preBuild").configure { dependsOn(buildPlayerCore) }
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

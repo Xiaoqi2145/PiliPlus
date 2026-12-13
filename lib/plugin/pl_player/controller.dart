@@ -1031,7 +1031,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     assert(_videoPlayerController == null);
     final opt = {
       'video-sync': Pref.videoSync,
-      if (Platform.isAndroid) 'ao': Pref.audioOutput,
+      if (Platform.isAndroid) ...{
+        'ao': Pref.audioOutput,
+        // 缩短切速时仍按旧倍速排队的 PCM，给 4K 解码峰值留出缓冲。
+        if (!isLive && Pref.audioOutput.startsWith('aaudio')) ...{
+          'aaudio-performance-mode': 'low-latency',
+          'audio-buffer': '0.12',
+        },
+      },
       'volume':
           (PlatformUtils.isMobile ? Pref.playerVolume : volume.value * 100)
               .toString(),
@@ -1982,7 +1989,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// options，而不是逐秒变化的 `avsync`；长按与固定倍速走的是同一条 setRate，
   /// 只有把两者当时的选项并排比较才能看出差异。
   Map<String, Object?> _playbackTraceContext({required String source}) {
-    int? intOrNull(String name) => int.tryParse(_getPlayerProperty(name));
     double? doubleOrNull(String name) =>
         double.tryParse(_getPlayerProperty(name));
     return {
@@ -1992,7 +1998,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       'normalSpeed': _normalPlaybackSpeed,
       'videoSyncOption': _getPlayerProperty('video-sync'),
       'autosyncOption': _getPlayerProperty('autosync'),
-      'frameDropping': intOrNull('framedrop'),
+      'frameDropping': _getPlayerProperty('framedrop'),
       'syncMaxAudioChange': doubleOrNull('video-sync-max-audio-change'),
       'syncMaxVideoChange': doubleOrNull('video-sync-max-video-change'),
       'pitchCorrection': _getPlayerProperty('audio-pitch-correction'),

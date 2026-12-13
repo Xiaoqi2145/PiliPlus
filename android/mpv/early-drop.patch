@@ -1,0 +1,245 @@
+--- a/filters/f_decoder_wrapper.h
++++ b/filters/f_decoder_wrapper.h
+@@ -44,7 +44,8 @@
+                                                      struct sh_stream *src);
+
+ // Legacy decoder framedrop control.
+-void mp_decoder_wrapper_set_frame_drops(struct mp_decoder_wrapper *d, int num);
++void mp_decoder_wrapper_set_frame_drops(struct mp_decoder_wrapper *d, int num,
++                                        double speed, double lag);
+ int mp_decoder_wrapper_get_frames_dropped(struct mp_decoder_wrapper *d);
+
+ double mp_decoder_wrapper_get_container_fps(struct mp_decoder_wrapper *d);
+@@ -89,6 +90,10 @@
+ bool mp_decoder_wrapper_reinit(struct mp_decoder_wrapper *d);
+
+ struct mp_decoder {
++    // Decoder-thread only. Count actual skips, not EAGAIN attempts.
++    bool fast_drop;
++    int early_drops;
++
+     // Bidirectional filter; takes MP_FRAME_PACKET for input.
+     struct mp_filter *f;
+
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -230,6 +230,8 @@
+     bool try_spdif;
+     bool attached_picture;
+     bool pts_reset;
++    double last_speed, late_since;
++    bool fast_drop;
+     int attempt_framedrops; // try dropping this many frames
+     int dropped_frames; // total frames _probably_ dropped
+ };
+@@ -329,6 +331,8 @@
+
+     mp_mutex_lock(&p->cache_lock);
+     p->pts_reset = false;
++    p->last_speed = p->late_since = 0;
++    p->fast_drop = false;
+     p->attempt_framedrops = 0;
+     p->dropped_frames = 0;
+     mp_mutex_unlock(&p->cache_lock);
+@@ -493,11 +497,28 @@
+     return res;
+ }
+
+-void mp_decoder_wrapper_set_frame_drops(struct mp_decoder_wrapper *d, int num)
++void mp_decoder_wrapper_set_frame_drops(struct mp_decoder_wrapper *d, int num,
++                                        double speed, double lag)
+ {
+     struct priv *p = d->f->priv;
+     mp_mutex_lock(&p->cache_lock);
+     p->attempt_framedrops = num;
++    // A late VO cannot drain a saturated decoder. Latch for this rate only:
++    // turning off on the first on-time frame repeatedly fills the queue again.
++    if (speed != p->last_speed) {
++        p->last_speed = speed;
++        p->fast_drop = false;
++        p->late_since = 0;
++    }
++    // A brief audio queue transient on a rate change is not overload.
++    if (!p->fast_drop && speed > 1 && lag > 0.050) {
++        double now = mp_time_sec();
++        if (!p->late_since)
++            p->late_since = now;
++        p->fast_drop = now - p->late_since >= 0.100;
++    } else {
++        p->late_since = 0;
++    }
+     mp_mutex_unlock(&p->cache_lock);
+ }
+
+@@ -922,6 +943,8 @@
+         int framedrop_type = 0;
+
+         mp_mutex_lock(&p->cache_lock);
++        p->decoder->fast_drop = p->fast_drop && p->play_dir > 0 &&
++                                p->start_pts == MP_NOPTS_VALUE;
+         if (p->attempt_framedrops)
+             framedrop_type = 1;
+         mp_mutex_unlock(&p->cache_lock);
+@@ -1025,7 +1048,10 @@
+     mp_mutex_lock(&p->cache_lock);
+     if (p->attached_picture && frame.type == MP_FRAME_VIDEO)
+         p->decoded_coverart = frame;
+-    if (p->attempt_framedrops) {
++    if (p->decoder->early_drops) {
++        p->dropped_frames += p->decoder->early_drops;
++        p->decoder->early_drops = 0;
++    } else if (p->attempt_framedrops) {
+         int dropped = MPMAX(0, p->packets_without_output - 1);
+         p->attempt_framedrops = MPMAX(0, p->attempt_framedrops - dropped);
+         p->dropped_frames += dropped;
+--- a/player/video.c
++++ b/player/video.c
+@@ -318,7 +318,7 @@
+     // check for frame-drop:
+     if (mpctx->video_status == STATUS_PLAYING && !mpctx->paused &&
+         mpctx->audio_status == STATUS_PLAYING && !ao_untimed(mpctx->ao) &&
+-        vo_c->track && vo_c->track->dec && (opts->frame_dropping & 2))
++        vo_c->track && vo_c->track->dec)
+     {
+         float fps = vo_c->filter->container_fps;
+         // it's a crappy heuristic; avoid getting upset by incorrect fps
+@@ -326,8 +326,12 @@
+             return;
+         double frame_time =  1.0 / fps;
+         // try to drop as many frames as we appear to be behind
+-        mp_decoder_wrapper_set_frame_drops(vo_c->track->dec,
+-            MPCLAMP((mpctx->last_av_difference - 0.010) / frame_time, 0, 100));
++        double lag = mpctx->last_av_difference;
++        int drops = (opts->frame_dropping & 2)
++            ? MPCLAMP((lag - 0.010) / frame_time, 0, 100) : 0;
++        mp_decoder_wrapper_set_frame_drops(vo_c->track->dec, drops,
++            opts->frame_dropping && fps * opts->playback_speed > 60
++                ? opts->playback_speed : 0, lag);
+     }
+ }
+
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -29,6 +29,7 @@
+ #include <libavutil/intreadwrite.h>
+ #include <libavutil/pixdesc.h>
+
++#include "av1_drop.h"
+ #include "mpv_talloc.h"
+ #include "common/msg.h"
+ #include "options/m_config.h"
+@@ -201,6 +202,8 @@
+     AVCodecContext *avctx;
+     AVFrame *pic;
+     AVPacket *avpkt;
++    struct av1_drop early;
++    double last_kept_pts;
+     bool use_hwdec;
+     struct hwdec_info hwdec; // valid only if use_hwdec==true
+     bstr *attempted_hwdecs;
+@@ -851,6 +854,13 @@
+     }
+ #endif
+
++    ctx->early.valid = false;
++    ctx->last_kept_pts = MP_NOPTS_VALUE;
++    if (!strcmp(lavc_codec->name, "av1_mediacodec") && avctx->extradata_size > 4) {
++        int offset = avctx->extradata[0] == 0x81 ? 4 : 0; // av1C vs raw OBUs
++        set_sequence(&ctx->early, avctx->extradata + offset, avctx->extradata_size - offset);
++    }
++
+     /* open it */
+     if (avcodec_open2(avctx, lavc_codec, NULL) < 0)
+         goto error;
+@@ -1185,7 +1195,36 @@
+
+     mp_set_av_packet(ctx->avpkt, pkt, &ctx->codec_timebase);
+
++    bool trimmed = false;
++    if (pkt && ctx->use_hwdec && ctx->avpkt->size > 0 &&
++        !strcmp(avctx->codec->name, "av1_mediacodec")) {
++        AVPacket *p = ctx->avpkt;
++        if (av_packet_get_side_data(p, AV_PKT_DATA_NEW_EXTRADATA, NULL))
++            ctx->early.valid = false; // wait for a new in-band sequence header
++        double delta = pkt->pts - ctx->last_kept_pts;
++        // EDL can flag the entire stream for one missing PTS. Check this pair
++        // instead; keep un-timed, special, seek preroll and side-data packets.
++        // Bound consecutive skips even when many samples are disposable.
++        bool drop = ctx->public.fast_drop && !ctx->hw_probing &&
++                    ctx->framedrop_flags != 2 && !(p->flags & ~AV_PKT_FLAG_DISPOSABLE) &&
++                    !p->side_data_elems && p->pts != AV_NOPTS_VALUE &&
++                    delta > 0 && delta < 1.0 / 24;
++        size_t keep = av1_keep(&ctx->early, p->data, p->size, drop);
++        if (keep < p->size) {
++            if (!keep) {
++                ctx->public.early_drops++;
++                return 0;
++            }
++            trimmed = true;
++            p->size = keep;
++            p->buf = NULL; // borrowed packet: FFmpeg makes a padded copy of the prefix
++        } else {
++            ctx->last_kept_pts = pkt->pts;
++        }
++    }
+     int ret = avcodec_send_packet(avctx, pkt ? ctx->avpkt : NULL);
++    if (ret == 0 && trimmed)
++        ctx->public.early_drops++;
+     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
+         return ret;
+
+@@ -1410,6 +1449,8 @@
+
+     ctx->state = (struct lavc_state){0};
+     ctx->framedrop_flags = 0;
++    ctx->public.early_drops = 0;
++    ctx->last_kept_pts = MP_NOPTS_VALUE;
+ }
+
+ static void vd_lavc_destroy(struct mp_filter *vd)
+--- a/meson.build
++++ b/meson.build
+@@ -18,29 +18,9 @@
+ source_root = meson.project_source_root()
+ python = find_program('python3')
+
+-# ffmpeg
+-libavcodec = dependency('libavcodec', version: '>= 60.31.102')
+-libavfilter = dependency('libavfilter', version: '>= 9.12.100')
+-libavformat = dependency('libavformat', version: '>= 60.16.100')
+-libavutil = dependency('libavutil', version: '>= 58.29.100')
+-libswresample = dependency('libswresample', version: '>= 4.12.100')
+-libswscale = dependency('libswscale', version: '>= 7.5.100')
+-
+-libplacebo = dependency('libplacebo', version: '>=6.338.2',
+-                default_options: ['default_library=static', 'demos=false'])
+-
+-libass = dependency('libass', version: '>= 0.12.2')
+-
+-# the dependency order of libass -> ffmpeg is necessary due to
+-# static linking symbol resolution between fontconfig and MinGW
+-dependencies = [libass,
+-                libavcodec,
+-                libavfilter,
+-                libavformat,
+-                libavutil,
+-                libplacebo,
+-                libswresample,
+-                libswscale]
++# media_kit ships one Android DSO exporting all the dependency APIs.
++libplacebo = declare_dependency(link_args: [meson.get_external_property('media_kit_lib')])
++dependencies = [libplacebo]
+
+ # Keeps track of all enabled/disabled features
+ features = {
+@@ -1783,8 +1763,8 @@
+ minor = client_h_define.split('|')[1].strip('() ')
+ client_api_version = major + '.' + minor + '.0'
+
+-libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
++libmpv = library('pilimpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
+                  include_directories: incdir_public,
+                  link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
+-                 version: client_api_version, install: get_option('libmpv'),
++                 install: get_option('libmpv'),
+                  build_by_default: get_option('libmpv'))

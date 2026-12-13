@@ -31,6 +31,8 @@ Map<String, String> readPlaybackDiagnostics(
       'hwdec-current',
       'video-params/w',
       'video-params/h',
+      'video-out-params/w',
+      'video-out-params/h',
       'video-params/pixelformat',
       'video-params/hw-pixelformat',
       'video-params/gamma',
