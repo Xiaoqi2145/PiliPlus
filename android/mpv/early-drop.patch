@@ -27,7 +27,7 @@
      bool try_spdif;
      bool attached_picture;
      bool pts_reset;
-+    double last_speed, late_since;
++    double last_speed, late_since, overloaded_speed;
 +    bool fast_drop;
      int attempt_framedrops; // try dropping this many frames
      int dropped_frames; // total frames _probably_ dropped
@@ -36,12 +36,12 @@
 
      mp_mutex_lock(&p->cache_lock);
      p->pts_reset = false;
-+    p->last_speed = p->late_since = 0;
++    p->last_speed = p->late_since = p->overloaded_speed = 0;
 +    p->fast_drop = false;
      p->attempt_framedrops = 0;
      p->dropped_frames = 0;
      mp_mutex_unlock(&p->cache_lock);
-@@ -493,11 +497,28 @@
+@@ -493,11 +497,32 @@
      return res;
  }
 
@@ -56,22 +56,26 @@
 +    // turning off on the first on-time frame repeatedly fills the queue again.
 +    if (speed != p->last_speed) {
 +        p->last_speed = speed;
-+        p->fast_drop = false;
++        // Repeated long presses on the same stream should not have to
++        // saturate MediaCodec again. A seek/decoder reset clears this hint.
++        p->fast_drop = speed > 1 && speed == p->overloaded_speed;
 +        p->late_since = 0;
 +    }
 +    // A brief audio queue transient on a rate change is not overload.
-+    if (!p->fast_drop && speed > 1 && lag > 0.050) {
++    if (!p->fast_drop && speed > 1 && lag > 0.025) {
 +        double now = mp_time_sec();
 +        if (!p->late_since)
 +            p->late_since = now;
-+        p->fast_drop = now - p->late_since >= 0.100;
++        p->fast_drop = now - p->late_since >= 0.035;
++        if (p->fast_drop)
++            p->overloaded_speed = speed;
 +    } else {
 +        p->late_since = 0;
 +    }
      mp_mutex_unlock(&p->cache_lock);
  }
 
-@@ -922,6 +943,8 @@
+@@ -922,6 +947,8 @@
          int framedrop_type = 0;
 
          mp_mutex_lock(&p->cache_lock);
@@ -80,7 +84,7 @@
          if (p->attempt_framedrops)
              framedrop_type = 1;
          mp_mutex_unlock(&p->cache_lock);
-@@ -1025,7 +1048,10 @@
+@@ -1025,7 +1052,10 @@
      mp_mutex_lock(&p->cache_lock);
      if (p->attached_picture && frame.type == MP_FRAME_VIDEO)
          p->decoded_coverart = frame;
@@ -118,31 +122,77 @@
      }
  }
 
+@@ -602,6 +606,17 @@
+     {
+         double buffered_audio = ao_get_delay(mpctx->ao);
+
++        // Old PCM is still audible after a speed write. During the boundary
++        // use its actual deadline, not a prediction at the requested speed.
++        if (mpctx->ao_chain && mpctx->ao_chain->rates.count) {
++            const struct rate_queue *q = &mpctx->ao_chain->rates;
++            if (q->runs[0].speed != mpctx->video_speed ||
++                (q->count > 1 && buffered_audio > q->runs[0].wall)) {
++                mpctx->time_frame = buffered_audio - rate_convert(q, mpctx->delay, false);
++                return;
++            }
++        }
++
+         double predicted = mpctx->delay / mpctx->video_speed +
+                            mpctx->time_frame;
+         double difference = buffered_audio - predicted;
+@@ -647,10 +662,10 @@
+     if (mpctx->vo_chain && mpctx->vo_chain->is_sparse)
+         return;
+
+-    double a_pos = playing_audio_pts(mpctx);
++    double a_pos = projected_audio_pts(mpctx, offset);
+     if (a_pos != MP_NOPTS_VALUE && mpctx->video_pts != MP_NOPTS_VALUE) {
+         mpctx->last_av_difference = a_pos - mpctx->video_pts
+-                                  + opts->audio_delay + offset;
++                                  + opts->audio_delay;
+     }
+
+     if (fabs(mpctx->last_av_difference) > 0.5 && !mpctx->drop_message_shown) {
+@@ -1246,6 +1261,7 @@
+         .duration = -1,
+         .still = mpctx->step_frames > 0,
+         .can_drop = opts->frame_dropping & 1,
++        .fast_playback = opts->playback_speed > 1 && vo->opts->video_sync == VS_DEFAULT,
+         .num_frames = MPMIN(mpctx->num_next_frames, req),
+         .num_vsyncs = 1,
+     };
 --- a/video/decode/vd_lavc.c
 +++ b/video/decode/vd_lavc.c
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,8 @@
  #include <libavutil/intreadwrite.h>
  #include <libavutil/pixdesc.h>
 
 +#include "av1_drop.h"
++#include "nal_drop.h"
  #include "mpv_talloc.h"
  #include "common/msg.h"
  #include "options/m_config.h"
-@@ -201,6 +202,8 @@
+@@ -201,6 +203,9 @@
      AVCodecContext *avctx;
      AVFrame *pic;
      AVPacket *avpkt;
 +    struct av1_drop early;
-+    double last_kept_pts;
++    int nal_width;
++    double last_kept_ts;
      bool use_hwdec;
      struct hwdec_info hwdec; // valid only if use_hwdec==true
      bstr *attempted_hwdecs;
-@@ -851,6 +854,13 @@
+@@ -851,6 +856,18 @@
      }
  #endif
 
 +    ctx->early.valid = false;
-+    ctx->last_kept_pts = MP_NOPTS_VALUE;
++    ctx->last_kept_ts = MP_NOPTS_VALUE;
++    ctx->nal_width = 0;
++    if (!strcmp(lavc_codec->name, "hevc_mediacodec") ||
++        !strcmp(lavc_codec->name, "h264_mediacodec"))
++        ctx->nal_width = nal_length_size(lavc_codec->id == AV_CODEC_ID_HEVC,
++                                         avctx->extradata, avctx->extradata_size);
 +    if (!strcmp(lavc_codec->name, "av1_mediacodec") && avctx->extradata_size > 4) {
 +        int offset = avctx->extradata[0] == 0x81 ? 4 : 0; // av1C vs raw OBUs
 +        set_sequence(&ctx->early, avctx->extradata + offset, avctx->extradata_size - offset);
@@ -151,17 +201,23 @@
      /* open it */
      if (avcodec_open2(avctx, lavc_codec, NULL) < 0)
          goto error;
-@@ -1185,7 +1195,36 @@
+@@ -1185,7 +1202,48 @@
 
      mp_set_av_packet(ctx->avpkt, pkt, &ctx->codec_timebase);
 
 +    bool trimmed = false;
 +    if (pkt && ctx->use_hwdec && ctx->avpkt->size > 0 &&
-+        !strcmp(avctx->codec->name, "av1_mediacodec")) {
++        (ctx->nal_width || !strcmp(avctx->codec->name, "av1_mediacodec"))) {
 +        AVPacket *p = ctx->avpkt;
-+        if (av_packet_get_side_data(p, AV_PKT_DATA_NEW_EXTRADATA, NULL))
-+            ctx->early.valid = false; // wait for a new in-band sequence header
-+        double delta = pkt->pts - ctx->last_kept_pts;
++        bool nal = ctx->nal_width != 0;
++        if (av_packet_get_side_data(p, AV_PKT_DATA_NEW_EXTRADATA, NULL)) {
++            ctx->early.valid = false;
++            ctx->nal_width = 0; // keep all NALs until the next codec init
++        }
++        // AVC/HEVC B-frames arrive out of presentation order. Bound skips
++        // in decode order, without changing the original presentation PTS.
++        double ts = nal ? pkt->dts : pkt->pts;
++        double delta = ts - ctx->last_kept_ts;
 +        // EDL can flag the entire stream for one missing PTS. Check this pair
 +        // instead; keep un-timed, special, seek preroll and side-data packets.
 +        // Bound consecutive skips even when many samples are disposable.
@@ -169,7 +225,13 @@
 +                    ctx->framedrop_flags != 2 && !(p->flags & ~AV_PKT_FLAG_DISPOSABLE) &&
 +                    !p->side_data_elems && p->pts != AV_NOPTS_VALUE &&
 +                    delta > 0 && delta < 1.0 / 24;
-+        size_t keep = av1_keep(&ctx->early, p->data, p->size, drop);
++        size_t keep = p->size;
++        if (!nal) {
++            keep = av1_keep(&ctx->early, p->data, p->size, drop);
++        } else if (drop && disposable_nals(avctx->codec_id == AV_CODEC_ID_HEVC,
++                                            ctx->nal_width, p->data, p->size)) {
++            keep = 0;
++        }
 +        if (keep < p->size) {
 +            if (!keep) {
 +                ctx->public.early_drops++;
@@ -179,7 +241,7 @@
 +            p->size = keep;
 +            p->buf = NULL; // borrowed packet: FFmpeg makes a padded copy of the prefix
 +        } else {
-+            ctx->last_kept_pts = pkt->pts;
++            ctx->last_kept_ts = ts;
 +        }
 +    }
      int ret = avcodec_send_packet(avctx, pkt ? ctx->avpkt : NULL);
@@ -188,15 +250,127 @@
      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
          return ret;
 
-@@ -1410,6 +1449,8 @@
+@@ -1410,6 +1468,8 @@
 
      ctx->state = (struct lavc_state){0};
      ctx->framedrop_flags = 0;
 +    ctx->public.early_drops = 0;
-+    ctx->last_kept_pts = MP_NOPTS_VALUE;
++    ctx->last_kept_ts = MP_NOPTS_VALUE;
  }
 
  static void vd_lavc_destroy(struct mp_filter *vd)
+--- a/player/core.h
++++ b/player/core.h
+@@ -22,6 +22,7 @@
+ #include <stdbool.h>
+
+ #include "audio/aframe.h"
++#include "rate_queue.h"
+ #include "clipboard/clipboard.h"
+ #include "common/common.h"
+ #include "filters/f_output_chain.h"
+@@ -193,6 +194,7 @@
+
+     bool out_eof;
+     double last_out_pts;
++    struct rate_queue rates;
+
+     double start_pts;
+     bool start_pts_known;
+@@ -500,6 +502,7 @@
+ int init_audio_decoder(struct MPContext *mpctx, struct track *track);
+ int reinit_audio_filters(struct MPContext *mpctx);
+ double playing_audio_pts(struct MPContext *mpctx);
++double projected_audio_pts(struct MPContext *mpctx, double offset);
+ void fill_audio_out_buffers(struct MPContext *mpctx);
+ double written_audio_pts(struct MPContext *mpctx);
+ void clear_audio_output_buffers(struct MPContext *mpctx);
+--- a/player/audio.c
++++ b/player/audio.c
+@@ -219,6 +219,7 @@
+ static void ao_chain_reset_state(struct ao_chain *ao_c)
+ {
+     ao_c->last_out_pts = MP_NOPTS_VALUE;
++    ao_c->rates = (struct rate_queue){0};
+     ao_c->out_eof = false;
+     ao_c->start_pts_known = false;
+     ao_c->start_pts = MP_NOPTS_VALUE;
+@@ -623,10 +624,21 @@
+ // and playback speed.
+ double playing_audio_pts(struct MPContext *mpctx)
+ {
++    return projected_audio_pts(mpctx, 0);
++}
++
++// offset is the video scheduler's nominal media time until presentation.
++// Project the audio clock through the same speed boundaries as the deadline.
++double projected_audio_pts(struct MPContext *mpctx, double offset)
++{
+     double pts = written_audio_pts(mpctx);
+     if (pts == MP_NOPTS_VALUE || !mpctx->ao)
+         return pts;
+-    return pts - mpctx->audio_speed * ao_get_delay(mpctx->ao);
++    double delay = ao_get_delay(mpctx->ao);
++    struct rate_queue *q = &mpctx->ao_chain->rates;
++    if (q->count && mpctx->video_speed > 0)
++        return pts - rate_convert(q, delay - offset / mpctx->video_speed, true);
++    return pts - mpctx->audio_speed * delay + offset;
+ }
+
+ // This garbage is needed for untimed AOs. These consume audio infinitely fast,
+@@ -731,7 +743,15 @@
+         }
+
+         mpctx->shown_aframes += samples;
+-        double real_samplerate = mp_aframe_get_rate(af) / mpctx->audio_speed;
++        double speed = mpctx->audio_speed;
++        if (mpctx->video_out && mpctx->video_out->opts->video_sync == VS_DEFAULT &&
++            !af_fmt_is_spdif(mp_aframe_get_format(af))) {
++            speed = mp_aframe_get_speed(af);
++            rate_append(&ao_c->rates, speed, (double)samples / mp_aframe_get_rate(af));
++        } else {
++            ao_c->rates.count = 0;
++        }
++        double real_samplerate = mp_aframe_get_rate(af) / speed;
+         if (mpctx->video_status != STATUS_EOF)
+             mpctx->delay += samples / real_samplerate;
+         ao_c->last_out_pts = mp_aframe_end_pts(af);
+@@ -986,6 +1006,8 @@
+ // Drop data queued for output, or which the AO is currently outputting.
+ void clear_audio_output_buffers(struct MPContext *mpctx)
+ {
++    if (mpctx->ao_chain)
++        mpctx->ao_chain->rates.count = 0;
+     if (mpctx->ao)
+         ao_reset(mpctx->ao);
+ }
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -261,6 +261,7 @@
+     bool display_synced;
+     // Dropping the frame is allowed if the VO is behind.
+     bool can_drop;
++    bool fast_playback;
+     // The current frame to be drawn.
+     // Warning: When OSD should be redrawn in --force-window --idle mode, this
+     //          can be NULL. The VO should draw a black background, OSD on top.
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -956,9 +956,11 @@
+     in->dropped_frame &= !frame->display_synced;
+     in->dropped_frame &= !(vo->driver->caps & VO_CAP_FRAMEDROP);
+     in->dropped_frame &= frame->can_drop;
+-    // Even if we're hopelessly behind, rather degrade to 10 FPS playback,
+-    // instead of just freezing the display forever.
+-    in->dropped_frame &= now - in->prev_vsync < MP_TIME_MS_TO_NS(100);
++    // Avoid 100 ms gaps during a short speed-change catch-up. Keep the
++    // original escape hatch under sustained overload to avoid starving decode.
++    int gap_ms = frame->fast_playback && now - end_time < MP_TIME_MS_TO_NS(100)
++                 ? 16 : 100;
++    in->dropped_frame &= now - in->prev_vsync < MP_TIME_MS_TO_NS(gap_ms);
+     in->dropped_frame &= in->hasframe_rendered;
+
+     // Setup parameters for the next time this frame is drawn. ("frame" is the
 --- a/meson.build
 +++ b/meson.build
 @@ -18,29 +18,9 @@

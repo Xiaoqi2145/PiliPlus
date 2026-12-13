@@ -59,7 +59,9 @@ def prepare():
                 entry.name = filename
                 tar.extract(entry, name, filter='data')
     subprocess.run(['git', 'apply', '--no-index', HERE / 'early-drop.patch'], cwd='mpv', check=True)
-    shutil.copyfile(HERE / 'av1_drop.h', 'mpv/video/decode/av1_drop.h')
+    for name in ('av1_drop.h', 'nal_drop.h'):
+        shutil.copyfile(HERE / name, Path('mpv/video/decode', name))
+    shutil.copyfile(HERE / 'rate_queue.h', 'mpv/player/rate_queue.h')
     for name, digest in [
         ('ass.h', '04582aa925d4ed2d1206f21915d382584e8b49c50a6b88419d4112f4f88d24da'),
         ('ass_types.h', 'b3ac4ad4d655f4d90e5e8d05cc2868ce17e5ff89ef1fe76cabcc8f3093e6134b'),
