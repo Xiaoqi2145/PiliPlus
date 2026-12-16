@@ -691,6 +691,33 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
     }
   }
 
+  bool _advancingCycle = false;
+
+  Future<void> _advanceMediaCycle() async {
+    if (_advancingCycle) return;
+    _advancingCycle = true;
+    final currentCid = cid.rawValue;
+    try {
+      final next = await videoDetailCtr.nextInMediaCycle();
+      if (next == null ||
+          cid.rawValue != currentCid ||
+          (videoDetailCtr.isClosed && !videoDetailCtr.isPlaybackOwnedByPip) ||
+          videoDetailCtr.plPlayerController.playRepeat !=
+              PlayRepeat.listCycle) {
+        return;
+      }
+      if (next.bvid == videoDetailCtr.bvid) {
+        videoDetailCtr.plPlayerController.play(repeat: true);
+      } else {
+        await onChangeEpisode(next);
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('advance media cycle: $e');
+    } finally {
+      _advancingCycle = false;
+    }
+  }
+
   /// 列表循环或者顺序播放时，自动播放下一个
   @override
   bool nextPlay({bool skipPart = false}) {
@@ -715,6 +742,21 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
       final PlayRepeat playRepeat =
           videoDetailCtr.plPlayerController.playRepeat;
 
+      final targetCid = skipPart ? seasonCid : this.cid.rawValue;
+      final currIndex = !isPart && videoDetailCtr.isPlayAll
+          ? episodes.indexWhere((e) => e.bvid == videoDetailCtr.bvid)
+          : episodes.indexWhere((e) => e.cid == targetCid);
+
+      if (!isPart &&
+          videoDetailCtr.isPlayAll &&
+          playRepeat == PlayRepeat.listCycle &&
+          (episodes.isEmpty ||
+              (currIndex >= 0 &&
+                  !episodes.skip(currIndex + 1).any((e) => e.cid != null)))) {
+        unawaited(_advanceMediaCycle());
+        return true;
+      }
+
       if (episodes.isEmpty) {
         if (playRepeat == PlayRepeat.listCycle) {
           videoDetailCtr.plPlayerController.play(repeat: true);
@@ -726,9 +768,6 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         }
         return false;
       }
-
-      final targetCid = skipPart ? seasonCid : this.cid.rawValue;
-      final currIndex = episodes.indexWhere((e) => e.cid == targetCid);
 
       int nextIndex = currIndex + 1;
 

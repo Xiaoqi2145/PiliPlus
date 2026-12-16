@@ -68,16 +68,9 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
       tag: widget.videoDetailController.heroTag,
     );
     _bvid = widget.videoDetailController.bvid;
-    if (_controller.loadingState.value
-        case Success<List<SpaceArchiveItem>?> res) {
-      final index = res.response?.indexWhere((e) => e.bvid == _bvid) ?? -1;
-      if (index != -1) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _controller.scrollController.jumpTo(112.0 * index);
-        });
-      }
-    }
   }
+
+  bool _positioned = false;
 
   @override
   void didChangeDependencies() {
@@ -95,21 +88,27 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
   }
 
   Future<void> _loadPrevAndKeepPos() async {
-    assert(_controller.hasPrev);
+    if (_isRefreshing.value) return;
     _isRefreshing.value = true;
-    final lastCount = _controller.loadingState.value.dataOrNull?.length;
-    await _controller.onRefresh();
-    if (mounted) {
-      _isRefreshing.value = false;
-      final newCount = _controller.loadingState.value.dataOrNull?.length;
-      if (lastCount != null && newCount != null && newCount > lastCount) {
-        _controller.scrollController.jumpTo((newCount - lastCount) * 112);
+    final first = _controller.loadingState.value.dataOrNull?.firstOrNull;
+    try {
+      await _controller.loadPrevious();
+      final scroll = _controller.scrollController;
+      if (!mounted || !scroll.hasClients || first == null) return;
+      final inserted = _controller.loadingState.value.dataOrNull?.indexOf(
+        first,
+      );
+      if (inserted != null && inserted > 0) {
+        scroll.jumpTo(scroll.offset + inserted * 112.0);
       }
+    } finally {
+      if (mounted) _isRefreshing.value = false;
     }
   }
 
   bool onNotification(ScrollEndNotification notification) {
-    if (notification.metrics.pixels == 0 &&
+    if (notification.depth == 0 &&
+        notification.metrics.extentBefore == 0 &&
         _controller.hasPrev &&
         !_controller.isLoading) {
       _loadPrevAndKeepPos();
@@ -218,6 +217,17 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
   Widget _buildVideoList(
     LoadingState<List<SpaceArchiveItem>?> loadingState,
   ) {
+    if (loadingState case Success(:final response) when !_positioned) {
+      _positioned = true;
+      final index = response?.indexWhere((e) => e.bvid == _bvid) ?? -1;
+      if (index > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_controller.scrollController.hasClients) return;
+          final position = _controller.scrollController.position;
+          position.jumpTo((112.0 * index).clamp(0.0, position.maxScrollExtent));
+        });
+      }
+    }
     return switch (loadingState) {
       Loading() => const SliverFixedExtentList(
         delegate: SliverSingleChildDelegate(

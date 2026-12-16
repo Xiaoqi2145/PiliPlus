@@ -118,7 +118,7 @@ class _MediaListPanelState extends State<MediaListPanel>
     final theme = Theme.of(context);
     return widget.loadPrevious != null
         ? refreshIndicator(
-            onRefresh: widget.loadPrevious!,
+            onRefresh: _loadPrevious,
             child: _buildList(theme),
           )
         : _buildList(theme);
@@ -133,10 +133,42 @@ class _MediaListPanelState extends State<MediaListPanel>
     widget.loadMoreMedia();
   }
 
+  bool _loadingPrevious = false;
+
+  Future<void> _loadPrevious() async {
+    final load = widget.loadPrevious;
+    if (load == null || _loadingPrevious || widget.mediaList.isEmpty) return;
+    _loadingPrevious = true;
+    final first = widget.mediaList.first;
+    try {
+      await load();
+      if (!mounted || !_controller.hasClients) return;
+      final inserted = widget.mediaList.indexOf(first);
+      if (inserted > 0) {
+        _controller.jumpTo(_controller.offset + inserted * 112.0);
+      }
+    } finally {
+      _loadingPrevious = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
   bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollEndNotification &&
+        notification.metrics.extentBefore == 0 &&
+        widget.loadPrevious != null) {
+      _loadPrevious();
+      return false;
+    }
     if (notification.metrics.extentAfter < _loadMoreThreshold) {
       // 节流兜底：滚动通知很密集，避免在闩锁之外再堆积请求。
-      // controller 侧的 _isLoadingMediaList 是主守卫，这里是次级的。
+      // controller 侧的 _mediaRequest 是主守卫，这里是次级的。
       EasyThrottle.throttle(
         'mediaListLoadMore',
         const Duration(seconds: 1),

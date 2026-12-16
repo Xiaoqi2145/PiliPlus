@@ -56,12 +56,11 @@ class HorizontalMemberPageController
   bool customHandleResponse(bool isRefresh, Success response) {
     SpaceArchiveData data = response.response;
     count = data.count;
-    if (isRefresh) {
-      if (isLoadPrevious) {
-        hasPrev = data.hasPrev ?? false;
-      } else {
-        hasNext = data.hasNext ?? false;
-      }
+    if (isLoadPrevious) {
+      hasPrev = data.item?.isNotEmpty == true && data.hasPrev == true;
+    } else {
+      hasNext = data.hasNext ?? false;
+      if (isRefresh) hasPrev = data.hasPrev ?? true;
     }
     if (isLoadPrevious) {
       if (loadingState.value case Success(:final response)) {
@@ -89,34 +88,66 @@ class HorizontalMemberPageController
   bool hasPrev = true;
   bool hasNext = true;
 
-  @override
-  Future<LoadingState<SpaceArchiveData>> customGetData() =>
-      MemberHttp.spaceArchive(
-        type: .video,
-        mid: mid,
-        aid: page == 1
-            ? currAid
-            : isLoadPrevious
-            ? firstAid
-            : lastAid,
-        order: order,
-        sort: page != 1 && isLoadPrevious ? .asc : null,
-        pn: null,
-        next: null,
-        seasonId: null,
-        seriesId: null,
-        includeCursor: page == 1 ? true : null,
-      );
+  Future<LoadingState<SpaceArchiveData>> _fetch(
+    String? aid, {
+    bool previous = false,
+    bool include = false,
+  }) => MemberHttp.spaceArchive(
+    type: .video,
+    mid: mid,
+    aid: aid,
+    order: order,
+    sort: previous ? .asc : null,
+    pn: null,
+    next: null,
+    seasonId: null,
+    seriesId: null,
+    includeCursor: include ? true : null,
+  );
 
   @override
-  Future<void> onRefresh() {
-    assert(hasPrev);
+  Future<LoadingState<SpaceArchiveData>> customGetData() async {
+    if (page != 1) {
+      return _fetch(
+        isLoadPrevious ? firstAid : lastAid,
+        previous: isLoadPrevious,
+      );
+    }
+    final res = await _fetch(currAid, include: true);
+    final data = res.dataOrNull;
+    final first = data?.item?.firstOrNull?.param;
+    if (data != null &&
+        first != null &&
+        currAid != null &&
+        data.hasPrev != false) {
+      try {
+        final prev = (await _fetch(first, previous: true)).dataOrNull;
+        if (prev != null) {
+          data.item!.insertAll(0, prev.item ?? const []);
+          data.hasPrev = prev.hasPrev ?? false;
+        }
+      } catch (_) {
+        // 保留当前页，允许下拉重试。
+      }
+    }
+    return res;
+  }
+
+  Future<void> loadPrevious() async {
+    if (isLoading || !hasPrev || firstAid == null) return;
     isLoadPrevious = true;
-    return queryData();
+    try {
+      // 翻页失败时保留现有列表，避免刷新错误页替换当前内容。
+      await queryData(false);
+    } finally {
+      isLoadPrevious = false;
+      isLoading = false;
+    }
   }
 
   @override
   Future<void> onReload() {
+    isLoadPrevious = false;
     firstAid = null;
     lastAid = null;
     hasNext = true;

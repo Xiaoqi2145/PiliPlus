@@ -28,6 +28,7 @@ import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
+import 'package:PiliPlus/models_new/media_list/data.dart';
 import 'package:PiliPlus/models_new/media_list/media_list.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/result.dart';
 import 'package:PiliPlus/models_new/video/video_detail/data.dart';
@@ -492,11 +493,51 @@ class VideoDetailController extends GetxController
 
   /// 分页 in-flight 闩锁：面板在构建/滚动时会多次触发加载，
   /// 没有它会出现同 oid 的并发请求，各自 append 同一页 → 列表出现重复项。
-  bool _isLoadingMediaList = false;
+  Completer<void>? _mediaRequest;
 
   /// 往后翻页已到底（服务端返回空页）。避免每次滚到底都重发请求。
   bool _mediaListEnded = false;
-  bool get mediaListEnded => _mediaListEnded;
+  bool _mediaListAtStart = false;
+  bool get _hasFullList {
+    final count = args['count'];
+    return count != null && mediaList.length >= count;
+  }
+
+  bool get mediaListEnded => _mediaListEnded || _hasFullList;
+
+  // 本地最后一项未必是服务端末尾，本地第一项也未必是循环起点。
+  Future<MediaListItemModel?> nextInMediaCycle() async {
+    final current = bvid;
+    final desc = _mediaDesc;
+    bool valid() =>
+        (!isClosed || isPlaybackOwnedByPip) &&
+        current == bvid &&
+        desc == _mediaDesc;
+    while (valid()) {
+      final pending = _mediaRequest;
+      if (pending != null) {
+        await pending.future;
+        continue;
+      }
+      final index = mediaList.indexWhere((e) => e.bvid == current);
+      if (index < 0) return null;
+      for (int i = index + 1; i < mediaList.length; i++) {
+        if (mediaList[i].cid != null) return mediaList[i];
+      }
+      if (mediaListEnded) {
+        if (!_mediaListAtStart && !_hasFullList) {
+          // 沿用当前排序，无游标请求真正的第一页，之后仍按需向后分页。
+          await getMediaList(fromStart: true);
+          if (!valid() || !_mediaListAtStart) return null;
+        }
+        return mediaList.where((e) => e.cid != null).firstOrNull;
+      }
+      final length = mediaList.length;
+      await getMediaList();
+      if (length == mediaList.length && !mediaListEnded) return null;
+    }
+    return null;
+  }
 
   /// 按 aid 去重后追加到末尾
   void _appendMediaList(List<MediaListItemModel> items) {
@@ -516,73 +557,107 @@ class VideoDetailController extends GetxController
     mediaList.value = items.where((e) => seen.add(e.aid)).toList();
     // 列表被整表替换，之前的"已到底"判断失效
     _mediaListEnded = false;
+    _mediaListAtStart = true;
   }
 
   Future<void> getMediaList({
-    bool isReverse = false,
+    bool fromStart = false,
     bool isLoadPrevious = false,
   }) async {
+    if (isLoadPrevious && (_mediaListAtStart || mediaList.isEmpty)) return;
     final count = args['count'];
-    if (!isReverse && count != null && mediaList.length >= count) {
+    if (!fromStart && count != null && mediaList.length >= count) {
       return;
     }
-    if (!isReverse && !isLoadPrevious && _mediaListEnded) {
+    if (!fromStart && !isLoadPrevious && _mediaListEnded) {
       return;
     }
-    if (_isLoadingMediaList) {
+    if (_mediaRequest != null) {
       return;
     }
-    _isLoadingMediaList = true;
-    final res = await UserHttp.getMediaList(
+    final request = _mediaRequest = Completer<void>();
+    final anchored =
+        !fromStart &&
+        mediaList.isEmpty &&
+        args['isContinuePlaying'] == true &&
+        args['oid'] != null;
+    Future<LoadingState<MediaListData>> fetch({
+      dynamic oid,
+      int? otype,
+      bool previous = false,
+      bool include = false,
+    }) => UserHttp.getMediaList(
       type: args['mediaType'] ?? sourceType.mediaType,
       bizId: args['mediaId'] ?? -1,
       ps: 20,
-      direction: isLoadPrevious ? true : false,
-      oid: isReverse
-          ? null
-          : mediaList.isEmpty
-          ? args['isContinuePlaying'] == true
-                ? args['oid']
-                : null
-          : isLoadPrevious
-          ? mediaList.first.aid
-          : mediaList.last.aid,
-      otype: isReverse
-          ? null
-          : mediaList.isEmpty
-          ? null
-          : isLoadPrevious
-          ? mediaList.first.type
-          : mediaList.last.type,
+      direction: previous,
+      oid: oid,
+      otype: otype,
       desc: _mediaDesc,
       sortField: args['sortField'] ?? 1,
-      withCurrent: mediaList.isEmpty && args['isContinuePlaying'] == true
-          ? true
-          : false,
+      withCurrent: include,
     );
     try {
+      final cursor = fromStart || mediaList.isEmpty
+          ? null
+          : isLoadPrevious
+          ? mediaList.first
+          : mediaList.last;
+      final res = await fetch(
+        oid: anchored ? args['oid'] : cursor?.aid,
+        otype: cursor?.type,
+        previous: isLoadPrevious,
+        include: anchored,
+      );
       if (res case Success(:final response)) {
-        if (response.mediaList.isEmpty && !isReverse && !isLoadPrevious) {
+        if (isLoadPrevious) {
+          final before = mediaList.length;
+          _insertMediaList(0, response.mediaList);
+          _mediaListAtStart = mediaList.length == before;
+        } else if (response.mediaList.isEmpty && !fromStart) {
           // 服务端已无更多项，标记到底，避免重复触发
           _mediaListEnded = true;
         } else if (response.mediaList.isNotEmpty) {
-          if (isReverse) {
+          if (fromStart) {
             // 只重建列表顺序，不改变当前播放目标：
             // 倒序是列表排序操作，与"正在播哪个视频"无关。
             // 此前这里会调 onChangeEpisode 切到新顺序的首个视频，
             // 导致点一下"顺序/倒序"就把播放切走。
             _replaceMediaList(response.mediaList);
-          } else if (isLoadPrevious) {
-            _insertMediaList(0, response.mediaList);
           } else {
-            _appendMediaList(response.mediaList);
+            final items = response.mediaList;
+            final first = items.first;
+            // 在面板计算初始位置前补齐当前视频之前的一页。
+            if (anchored &&
+                first.aid != null &&
+                (count == null || items.length < count)) {
+              try {
+                final prev = await fetch(
+                  oid: first.aid,
+                  otype: first.type,
+                  previous: true,
+                );
+                if (prev case Success(:final response)) {
+                  _mediaListAtStart = response.mediaList.isEmpty;
+                  _appendMediaList([...response.mediaList, ...items]);
+                  return;
+                }
+              } catch (_) {
+                // 前页请求失败仍展示当前页，允许下拉重试。
+              }
+            }
+            if (mediaList.isEmpty && !anchored) _mediaListAtStart = true;
+            final before = mediaList.length;
+            _appendMediaList(items);
+            if (mediaList.length == before) _mediaListEnded = true;
           }
         }
       } else {
         res.toast();
       }
     } finally {
-      _isLoadingMediaList = false;
+      _mediaRequest = null;
+      request.complete();
     }
   }
 
@@ -602,7 +677,7 @@ class VideoDetailController extends GetxController
         desc: _mediaDesc,
         onReverse: () {
           _mediaDesc = !_mediaDesc;
-          getMediaList(isReverse: true);
+          getMediaList(fromStart: true);
         },
         loadPrevious: args['isContinuePlaying'] == true
             ? () => getMediaList(isLoadPrevious: true)
