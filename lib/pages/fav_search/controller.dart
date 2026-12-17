@@ -67,6 +67,7 @@ class FavSearchController
       'sourceType': SourceType.fav,
       'mediaId': mediaId,
       'oid': item.id,
+      'isContinuePlaying': true,
       'favTitle': title,
       'count': count,
       'desc': true,

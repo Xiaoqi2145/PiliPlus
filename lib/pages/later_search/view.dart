@@ -90,7 +90,7 @@ class _LaterSearchPageState
                       'favTitle': '稍后再看',
                       'mediaId': controller.mid,
                       'desc': false,
-                      'isContinuePlaying': index != 0,
+                      'isContinuePlaying': true,
                     }
                   : const {'viewLater': true},
             );

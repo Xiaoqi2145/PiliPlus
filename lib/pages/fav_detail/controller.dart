@@ -242,6 +242,7 @@ class FavDetailController
               'sourceType': SourceType.fav,
               'mediaId': folder.id,
               'oid': item.id,
+              'isContinuePlaying': true,
               'favTitle': folder.title,
               'count': folder.mediaCount,
               'desc': !pageDesc,

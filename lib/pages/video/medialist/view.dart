@@ -50,16 +50,24 @@ class MediaListPanel extends CommonSlidePage {
 
 class _MediaListPanelState extends State<MediaListPanel>
     with SingleTickerProviderStateMixin, CommonSlideMixin {
-  late final ScrollController _controller;
+  static const _itemExtent = 112.0;
+  static const _topPadding = 7.0;
+  ScrollController? _controller;
 
-  @override
-  void initState() {
-    super.initState();
-    final bvid = widget.bvid;
-    final bvIndex = widget.mediaList.indexWhere((item) => item.bvid == bvid);
-    _controller = ScrollController(
-      initialScrollOffset: bvIndex <= 0 ? 0 : bvIndex * 112.0 + 7,
-    );
+  Widget _buildViewport(BuildContext context, BoxConstraints constraints) {
+    // 面板的可用高度随横竖屏和弹出方式而变，首次布局时再计算居中位置。
+    if (_controller == null) {
+      final index = widget.mediaList.indexWhere((e) => e.bvid == widget.bvid);
+      final center = _topPadding + (index + 0.5) * _itemExtent;
+      _controller = ScrollController(
+        keepScrollOffset: false,
+        initialScrollOffset: (center - constraints.maxHeight / 2).clamp(
+          0.0,
+          double.infinity,
+        ),
+      );
+    }
+    return enableSlide ? slideList() : buildList();
   }
 
   @override
@@ -107,7 +115,7 @@ class _MediaListPanelState extends State<MediaListPanel>
               ],
             ),
           ),
-          Expanded(child: enableSlide ? slideList() : buildList()),
+          Expanded(child: LayoutBuilder(builder: _buildViewport)),
         ],
       ),
     );
@@ -142,10 +150,11 @@ class _MediaListPanelState extends State<MediaListPanel>
     final first = widget.mediaList.first;
     try {
       await load();
-      if (!mounted || !_controller.hasClients) return;
+      final controller = _controller;
+      if (!mounted || controller == null || !controller.hasClients) return;
       final inserted = widget.mediaList.indexOf(first);
       if (inserted > 0) {
-        _controller.jumpTo(_controller.offset + inserted * 112.0);
+        controller.jumpTo(controller.offset + inserted * _itemExtent);
       }
     } finally {
       _loadingPrevious = false;
@@ -154,7 +163,7 @@ class _MediaListPanelState extends State<MediaListPanel>
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -191,12 +200,12 @@ class _MediaListPanelState extends State<MediaListPanel>
         slivers: [
           SliverPadding(
             padding: EdgeInsets.only(
-              top: 7,
+              top: _topPadding,
               bottom: MediaQuery.viewPaddingOf(context).bottom + 100,
             ),
             sliver: Obx(
               () => SliverFixedExtentList.builder(
-                itemExtent: 112,
+                itemExtent: _itemExtent,
                 itemCount: widget.mediaList.length,
                 itemBuilder: (context, index) {
                   final item = widget.mediaList[index];

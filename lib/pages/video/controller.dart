@@ -661,68 +661,85 @@ class VideoDetailController extends GetxController
     }
   }
 
-  void showMediaListPanel(BuildContext context) {
-    if (mediaList.isNotEmpty) {
-      Widget panel() => MediaListPanel(
-        mediaList: mediaList,
-        onChangeEpisode: (episode) {
-          try {
-            ugcIntroCtr.onChangeEpisode(episode);
-          } catch (_) {}
-        },
-        panelTitle: watchLaterTitle,
-        bvid: bvid,
-        count: args['count'],
-        loadMoreMedia: getMediaList,
-        desc: _mediaDesc,
-        onReverse: () {
-          _mediaDesc = !_mediaDesc;
-          getMediaList(fromStart: true);
-        },
-        loadPrevious: args['isContinuePlaying'] == true
-            ? () => getMediaList(isLoadPrevious: true)
-            : null,
-        onDelete:
-            sourceType == SourceType.watchLater ||
-                (sourceType == SourceType.fav && args['isOwner'] == true)
-            ? (item) async {
-                if (sourceType == SourceType.watchLater) {
-                  final res = await UserHttp.toViewDel(aids: item.aid!);
-                  if (res.isSuccess) {
-                    // 按 aid 删除：index 是面板构建时捕获的，其间列表可能
-                    // 被倒序整表替换或追加分页，用 index 会删错项。
-                    mediaList.removeWhere((e) => e.aid == item.aid);
-                  }
+  bool _waitingForMediaPanel = false;
+
+  Future<void> showMediaListPanel(BuildContext context) async {
+    if (_waitingForMediaPanel) return;
+    if (mediaList.isEmpty) {
+      _waitingForMediaPanel = true;
+      try {
+        await (_mediaRequest?.future ?? getMediaList());
+      } finally {
+        _waitingForMediaPanel = false;
+      }
+      if (!context.mounted ||
+          isClosed ||
+          mediaList.isEmpty ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+    }
+    _openMediaListPanel(context);
+  }
+
+  void _openMediaListPanel(BuildContext context) {
+    Widget panel() => MediaListPanel(
+      mediaList: mediaList,
+      onChangeEpisode: (episode) {
+        try {
+          ugcIntroCtr.onChangeEpisode(episode);
+        } catch (_) {}
+      },
+      panelTitle: watchLaterTitle,
+      bvid: bvid,
+      count: args['count'],
+      loadMoreMedia: getMediaList,
+      desc: _mediaDesc,
+      onReverse: () {
+        _mediaDesc = !_mediaDesc;
+        getMediaList(fromStart: true);
+      },
+      loadPrevious: args['isContinuePlaying'] == true
+          ? () => getMediaList(isLoadPrevious: true)
+          : null,
+      onDelete:
+          sourceType == SourceType.watchLater ||
+              (sourceType == SourceType.fav && args['isOwner'] == true)
+          ? (item) async {
+              if (sourceType == SourceType.watchLater) {
+                final res = await UserHttp.toViewDel(aids: item.aid!);
+                if (res.isSuccess) {
+                  // 按 aid 删除：index 是面板构建时捕获的，其间列表可能
+                  // 被倒序整表替换或追加分页，用 index 会删错项。
+                  mediaList.removeWhere((e) => e.aid == item.aid);
+                }
+              } else {
+                final res = await FavHttp.favVideo(
+                  resources: '${item.aid}:${item.type}',
+                  delIds: '${args['mediaId']}',
+                );
+                if (res.isSuccess) {
+                  mediaList.removeWhere((e) => e.aid == item.aid);
+                  SmartDialog.showToast('取消收藏');
                 } else {
-                  final res = await FavHttp.favVideo(
-                    resources: '${item.aid}:${item.type}',
-                    delIds: '${args['mediaId']}',
-                  );
-                  if (res.isSuccess) {
-                    mediaList.removeWhere((e) => e.aid == item.aid);
-                    SmartDialog.showToast('取消收藏');
-                  } else {
-                    res.toast();
-                  }
+                  res.toast();
                 }
               }
-            : null,
+            }
+          : null,
+    );
+    if (plPlayerController.isFullScreen.value || showVideoSheet) {
+      PageUtils.showVideoBottomSheet(
+        context,
+        child: plPlayerController.darkVideoPage
+            ? Theme(data: ThemeUtils.darkTheme, child: panel())
+            : panel(),
       );
-      if (plPlayerController.isFullScreen.value || showVideoSheet) {
-        PageUtils.showVideoBottomSheet(
-          context,
-          child: plPlayerController.darkVideoPage
-              ? Theme(data: ThemeUtils.darkTheme, child: panel())
-              : panel(),
-        );
-      } else {
-        childKey.currentState?.showBottomSheet(
-          constraints: const BoxConstraints(),
-          (context) => panel(),
-        );
-      }
     } else {
-      getMediaList();
+      childKey.currentState?.showBottomSheet(
+        constraints: const BoxConstraints(),
+        (context) => panel(),
+      );
     }
   }
 
