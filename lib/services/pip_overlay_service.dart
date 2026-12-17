@@ -644,8 +644,6 @@ class _PipWidgetState extends State<PipWidget>
     plController.seekTo(Duration(milliseconds: target));
   }
 
-  /// 单击切换控制栏前的状态，供双击成立时回滚。
-  bool? _controlsBeforeTap;
   // 桌面端:鼠标悬停时控制栏保持显示,移出即隐藏
   bool _hovering = false;
 
@@ -786,26 +784,11 @@ class _PipWidgetState extends State<PipWidget>
   void _onTap() {
     // 悬停中由 hover 驱动;触摸/笔等无 hover 场景保留点击切换兜底
     if (_hovering) return;
-    // 记录切换前状态，供双击成立时回滚（对齐 B 站：双击不留控制 UI）
-    _controlsBeforeTap = _showControls;
     setState(() {
       _showControls = !_showControls;
     });
     if (_showControls) {
       _startHideTimer();
-    }
-  }
-
-  /// 双击成立时回滚第一下的控制层切换，使双击不留下控制 UI。
-  void _onTapRevert() {
-    final before = _controlsBeforeTap;
-    _controlsBeforeTap = null;
-    if (before == null || _showControls == before) return;
-    setState(() => _showControls = before);
-    if (_showControls) {
-      _startHideTimer();
-    } else {
-      _hideTimer?.cancel();
     }
   }
 
@@ -1062,8 +1045,7 @@ class _PipWidgetState extends State<PipWidget>
                                                 }
                                                 ..onDoubleTap = (_) {
                                                   _onDoubleTap();
-                                                }
-                                                ..onTapRevert = _onTapRevert;
+                                                };
                                             },
                                           ),
                                       // 仅视频区域处理小窗移动/缩放，避免与控制按钮竞争手势。
