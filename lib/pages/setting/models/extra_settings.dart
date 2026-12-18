@@ -9,7 +9,9 @@ import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recogniz
 import 'package:PiliPlus/common/widgets/image_grid/image_grid_view.dart'
     show ImageGridView, ImageModel;
 import 'package:PiliPlus/http/fav.dart';
+import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/proxy.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
@@ -249,14 +251,15 @@ List<SettingsModel> get extraSettings => [
   ),
   const SplitModel(
     normalModel: NormalModel.split(
-      title: '设置代理',
-      subtitle: '设置代理 host:port',
+      title: '自定义 HTTP 代理',
+      subtitle: '默认直连，不跟随系统代理。开启后点击配置地址和端口',
       leading: Icon(Icons.airplane_ticket_outlined),
     ),
     switchModel: SwitchModel.split(
       defaultVal: false,
       setKey: SettingBoxKey.enableSystemProxy,
       onTap: _showProxyDialog,
+      onChanged: _onProxyChanged,
     ),
   ),
   NormalModel(
@@ -497,6 +500,14 @@ Future<void> _showReplyDelayDialog(
   }
 }
 
+void _onProxyChanged(bool enabled) {
+  Request.reloadProxy();
+  if (enabled &&
+      parseHttpProxy(Pref.systemProxyHost, Pref.systemProxyPort) == null) {
+    SmartDialog.showToast('请配置代理地址和端口，配置前仍使用直连');
+  }
+}
+
 void _showProxyDialog(BuildContext context) {
   String systemProxyHost = Pref.systemProxyHost;
   String systemProxyPort = Pref.systemProxyPort;
@@ -504,7 +515,7 @@ void _showProxyDialog(BuildContext context) {
   showDialog(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('设置代理'),
+      title: const Text('自定义 HTTP 代理'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -513,7 +524,7 @@ void _showProxyDialog(BuildContext context) {
             initialValue: systemProxyHost,
             decoration: const InputDecoration(
               isDense: true,
-              labelText: '请输入Host，使用 . 分割',
+              labelText: '主机名或 IP 地址',
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.all(Radius.circular(6)),
               ),
@@ -526,7 +537,7 @@ void _showProxyDialog(BuildContext context) {
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
               isDense: true,
-              labelText: '请输入Port',
+              labelText: '端口（1–65535）',
               border: OutlineInputBorder(borderRadius: .all(.circular(6))),
             ),
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -543,16 +554,18 @@ void _showProxyDialog(BuildContext context) {
           ),
         ),
         TextButton(
-          onPressed: () {
-            Get.back();
-            GStorage.setting.put(
-              SettingBoxKey.systemProxyHost,
-              systemProxyHost,
-            );
-            GStorage.setting.put(
-              SettingBoxKey.systemProxyPort,
-              systemProxyPort,
-            );
+          onPressed: () async {
+            final proxy = parseHttpProxy(systemProxyHost, systemProxyPort);
+            if (proxy == null) {
+              SmartDialog.showToast('请检查主机名或 IP 地址及端口（1–65535）');
+              return;
+            }
+            await GStorage.setting.putAll({
+              SettingBoxKey.systemProxyHost: proxy.host,
+              SettingBoxKey.systemProxyPort: proxy.port.toString(),
+            });
+            Request.reloadProxy();
+            if (context.mounted) Navigator.of(context).pop();
           },
           child: const Text('确认'),
         ),
