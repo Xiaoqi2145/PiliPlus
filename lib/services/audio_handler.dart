@@ -89,7 +89,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   final List<MediaItem> _item = [];
   static final List<VideoPlayerServiceHandler> _instances = [];
-  bool enableBackgroundPlay = Pref.enableBackgroundPlay;
+  bool enableBackgroundPlay = Platform.isWindows || Pref.enableBackgroundPlay;
 
   Future<void>? Function()? onPlay;
   Future<void>? Function()? onPause;
@@ -351,6 +351,20 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     // work captured below may finish after a new play/completion state and
     // must not publish over it.
     final generation = ++_updateGeneration;
+
+    // Desktop playback state comes directly from the player. A local resume
+    // after pausing via a media key must also update the system controls.
+    if (Platform.isWindows) {
+      if (status.isPlaying) _userPaused = false;
+      _publishState(
+        status,
+        isBuffering,
+        isLive,
+        position: position,
+        speed: speed,
+      );
+      return;
+    }
 
     if (_userPaused || _interrupted) {
       if (status.isPlaying) return;

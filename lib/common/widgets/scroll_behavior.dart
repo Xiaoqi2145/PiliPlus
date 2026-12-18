@@ -20,7 +20,15 @@ class CustomScrollBehavior extends MaterialScrollBehavior {
     BuildContext context,
     Widget child,
     ScrollableDetails details,
-  ) => child;
+  ) {
+    if (Platform.isWindows &&
+        context is StatefulElement &&
+        context.state is ScrollableState) {
+      final state = context.state;
+      return MetaData(metaData: state, child: child);
+    }
+    return child;
+  }
 
   @override
   Widget buildOverscrollIndicator(

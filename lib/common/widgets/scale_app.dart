@@ -1,8 +1,11 @@
 import 'dart:async' show scheduleMicrotask;
 import 'dart:collection' show Queue;
+import 'dart:io' show Platform;
 import 'dart:ui' show PointerDataPacket;
 
-import 'package:flutter/gestures.dart' show PointerEventConverter;
+import 'package:PiliPlus/common/widgets/windows_wheel.dart';
+import 'package:flutter/gestures.dart'
+    show PointerEventConverter, PointerScrollEvent, HitTestResult;
 import 'package:flutter/rendering.dart' show RenderView, ViewConfiguration;
 import 'package:flutter/widgets.dart';
 
@@ -12,6 +15,16 @@ import 'package:flutter/widgets.dart';
 ///
 class ScaledWidgetsFlutterBinding extends WidgetsFlutterBinding {
   ScaledWidgetsFlutterBinding._({this._scaleFactor = 1.0});
+
+  @override
+  void dispatchEvent(PointerEvent event, HitTestResult? hitTestResult) {
+    if (Platform.isWindows &&
+        event is PointerScrollEvent &&
+        hitTestResult != null) {
+      WindowsWheel.register(event, hitTestResult);
+    }
+    super.dispatchEvent(event, hitTestResult);
+  }
 
   /// Calculate scale factor from device size.
   double _scaleFactor;
