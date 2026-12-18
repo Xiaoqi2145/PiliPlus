@@ -1,6 +1,7 @@
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,14 +21,16 @@ class FavFolderItem extends StatelessWidget {
     final theme = Theme.of(context);
     final heroTag = Utils.makeHeroTag(item.id);
     return GestureDetector(
-      onTap: () => Get.toNamed(
-        '/favDetail',
-        arguments: item,
-        parameters: {
-          'mediaId': item.id.toString(),
-          'heroTag': heroTag,
-        },
-      )?.whenComplete(onPop),
+      onTap: () => PlatformUtils.isDesktop
+          ? Get.toNamed('/fav', arguments: item)?.whenComplete(onPop)
+          : Get.toNamed(
+              '/favDetail',
+              arguments: item,
+              parameters: {
+                'mediaId': item.id.toString(),
+                'heroTag': heroTag,
+              },
+            )?.whenComplete(onPop),
       behavior: HitTestBehavior.opaque,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

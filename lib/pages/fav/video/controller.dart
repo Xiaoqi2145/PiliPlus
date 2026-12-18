@@ -4,6 +4,7 @@ import 'package:PiliPlus/models_new/fav/fav_folder/data.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 
 class FavController extends CommonListController<FavFolderData, FavFolderInfo> {
   late final account = Accounts.main;
@@ -25,16 +26,18 @@ class FavController extends CommonListController<FavFolderData, FavFolderInfo> {
 
   @override
   List<FavFolderInfo>? getDataList(FavFolderData response) {
-    if (response.hasMore == false) {
+    if (PlatformUtils.isDesktop || response.hasMore == false) {
       isEnd = true;
     }
     return response.list;
   }
 
   @override
-  Future<LoadingState<FavFolderData>> customGetData() => FavHttp.userfavFolder(
-    pn: page,
-    ps: 20,
-    mid: account.mid,
-  );
+  Future<LoadingState<FavFolderData>> customGetData() => PlatformUtils.isDesktop
+      ? FavHttp.allFavFolders(account.mid)
+      : FavHttp.userfavFolder(
+          pn: page,
+          ps: 20,
+          mid: account.mid,
+        );
 }

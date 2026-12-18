@@ -3,8 +3,10 @@ import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
 import 'package:PiliPlus/pages/fav/video/controller.dart';
+import 'package:PiliPlus/pages/fav/video/desktop/view.dart';
 import 'package:PiliPlus/pages/fav/video/widgets/item.dart';
 import 'package:PiliPlus/utils/grid.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +28,32 @@ class _FavVideoPageState extends State<FavVideoPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (PlatformUtils.isDesktop) {
+      return Obx(() {
+        final state = _favController.loadingState.value;
+        if (state is Loading) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final folders = state.dataOrNull;
+        if (folders == null || folders.isEmpty) {
+          return Center(
+            child: TextButton.icon(
+              onPressed: _favController.onReload,
+              icon: const Icon(Icons.refresh),
+              label: Text(state is Error ? state.toString() : '暂无收藏夹，点击刷新'),
+            ),
+          );
+        }
+        return DesktopFavorites(
+          folders: folders,
+          initialId: Get.arguments is FavFolderInfo
+              ? (Get.arguments as FavFolderInfo).id
+              : null,
+          sidebar: _favController.scrollController,
+          refreshFolders: _favController.onRefresh,
+        );
+      });
+    }
     return refreshIndicator(
       onRefresh: _favController.onRefresh,
       child: CustomScrollView(
