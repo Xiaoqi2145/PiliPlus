@@ -1053,6 +1053,9 @@ abstract final class Pref {
   static bool get pauseOnMinimize =>
       _setting.get(SettingBoxKey.pauseOnMinimize, defaultValue: false);
 
+  static bool get customTitleBar =>
+      _setting.get(SettingBoxKey.customTitleBar, defaultValue: true);
+
   static bool get showWindowTitleBar =>
       _setting.get(SettingBoxKey.showWindowTitleBar, defaultValue: true);
 

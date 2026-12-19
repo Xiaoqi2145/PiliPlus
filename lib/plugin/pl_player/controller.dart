@@ -343,7 +343,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return true;
   }
 
-  late final showWindowTitleBar = Pref.showWindowTitleBar;
   late final RxBool isAlwaysOnTop = false.obs;
   void setAlwaysOnTop(bool value, {Window? window}) {
     window ??= WindowController.instance.window;
@@ -359,7 +358,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     updatePipBounds(window);
     isDesktopPip = false;
-    if (showWindowTitleBar) window.titleBarStyle = .normal;
+    final desktop = WindowController.instance..pip = false;
+    if (desktop.showTitleBar && (!desktop.customTitleBar || Platform.isMacOS)) {
+      window.titleBarStyle = .normal;
+    }
     window
       ..minimumSize = DeviceUtils.desktopMinSize
       ..bounds = _lastWindowBounds
@@ -377,7 +379,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     _lastWindowBounds = window.bounds;
 
-    if (showWindowTitleBar) window.titleBarStyle = .hidden;
+    final desktop = WindowController.instance..pip = true;
+    if (desktop.showTitleBar && (!desktop.customTitleBar || Platform.isMacOS)) {
+      window.titleBarStyle = .hidden;
+    }
 
     final state = videoPlayerController!.state;
     final w = state.width > 0 ? state.width : width ?? 0;

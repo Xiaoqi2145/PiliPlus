@@ -1,4 +1,4 @@
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, scheduleMicrotask;
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -8,6 +8,7 @@ import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:nativeapi/nativeapi.dart' as nativeapi;
 import 'package:window_manager/window_manager.dart';
 
@@ -23,7 +24,24 @@ class WindowController {
   double? _opacity;
 
   final _setting = GStorage.setting;
-  bool _isMaximized = false;
+  // 原生窗口样式和 Flutter 标题栏共用启动时的设置，避免重启前出现双标题栏。
+  final showTitleBar = Pref.showWindowTitleBar;
+  late final customTitleBar = showTitleBar && Pref.customTitleBar;
+  final maximized = ValueNotifier(Pref.isWindowMaximized);
+  final hideTitleBar = ValueNotifier(false);
+  bool _fullScreen = false;
+  bool _pip = false;
+
+  set pip(bool value) {
+    _pip = value;
+    hideTitleBar.value = _pip || _fullScreen;
+  }
+
+  void _setFullScreen(bool value) {
+    _fullScreen = value;
+    hideTitleBar.value = _pip || _fullScreen;
+  }
+
   set windowMaximizedPref(bool value) {
     _setting.put(SettingBoxKey.isWindowMaximized, value);
   }
@@ -43,7 +61,11 @@ class WindowController {
     if (window == null) return;
     _window = window;
     _windowId = window.addListener(_windowListener);
-    _isMaximized = window.isMaximized;
+    scheduleMicrotask(() {
+      if (_window != window) return;
+      maximized.value = window.isMaximized;
+      _setFullScreen(window.isFullScreen);
+    });
   }
 
   void _windowListener(WindowEvent event) {
@@ -57,11 +79,11 @@ class WindowController {
       case WindowMinimizedEvent():
         break;
       case WindowMaximizedEvent():
-        windowMaximizedPref = _isMaximized = true;
+        windowMaximizedPref = maximized.value = true;
         break;
       case WindowRestoredEvent():
-        if (_isMaximized) {
-          windowMaximizedPref = _isMaximized = false;
+        if (maximized.value && !(_window?.isMaximized ?? false)) {
+          windowMaximizedPref = maximized.value = false;
         }
         break;
       case WindowMovedEvent():
@@ -77,8 +99,10 @@ class WindowController {
       case WindowClosedEvent():
         break;
       case WindowEnteredFullScreenEvent():
+        _setFullScreen(true);
         break;
       case WindowExitedFullScreenEvent():
+        _setFullScreen(false);
         break;
       case WindowCloseRequestedEvent():
         event.request.cancel();

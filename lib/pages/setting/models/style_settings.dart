@@ -60,6 +60,14 @@ List<SettingsModel> get styleSettings => [
       needReboot: true,
     ),
     const SwitchModel(
+      title: '自定义标题栏',
+      subtitle: '显示窗口标题栏时生效，关闭后使用系统标题栏',
+      leading: Icon(Icons.web_asset_outlined),
+      setKey: SettingBoxKey.customTitleBar,
+      defaultVal: true,
+      needReboot: true,
+    ),
+    const SwitchModel(
       title: '显示托盘图标',
       leading: Icon(Icons.donut_large_rounded),
       setKey: SettingBoxKey.showTrayIcon,
