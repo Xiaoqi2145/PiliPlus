@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' show min;
 
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter/animation.dart' show Curve, Curves;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show Offset, Rect, Size;
@@ -11,15 +13,39 @@ import 'package:flutter/scheduler.dart';
 /// restoring: 归位动画中(展开)。
 enum PipPhase { hidden, entering, active, restoring }
 
-/// 小窗位置与双击缩放档位的会话级记忆(应用存活期内),视频/直播小窗共用。
-/// 每次 startPip 都会重建 OverlayEntry 与窗体 State,不存这里的话
-/// 新会话总是回到默认右下角。
+/// 视频和直播共用应用内小窗。位置只在本次会话有效，用户调整的长边跨重启保留。
 class PipWindowMemory {
   PipWindowMemory._();
 
-  /// 上次摆放的窗口左上角(全局坐标);恢复时按当前屏幕钳回界内
   static Offset? position;
-  static double scale = 1.0;
+  static Timer? _saveTimer;
+  static double? _longSide;
+
+  static double scaleFor(Size screen, {required bool isVertical}) {
+    final saved =
+        _longSide ?? GStorage.setting.get(SettingBoxKey.overlayPipLongSide);
+    final base = basePipLong(screen);
+    return clampScaleContinuous(
+      saved is num && saved.isFinite && saved > 0 ? saved / base : 1,
+      screen,
+      isVertical: isVertical,
+    );
+  }
+
+  static void remember(double longSide) {
+    if (_longSide == longSide) return;
+    _longSide = longSide;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 200), flush);
+  }
+
+  static void flush() {
+    if (_saveTimer == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    final box = GStorage.setting;
+    if (box.isOpen) box.put(SettingBoxKey.overlayPipLongSide, _longSide);
+  }
 
   /// 小窗长/短边比例(所有设备档一致:200:112),竖屏上限换算用
   static const double pipAspectRatio = 200 / 112;
@@ -52,9 +78,10 @@ class PipWindowMemory {
   }) {
     final base = basePipLong(screen);
     final minScale = 140 / base;
-    final double maxScale = (isVertical
+    final double maxScale =
+        (isVertical
             ? min(screen.height, screen.width * pipAspectRatio) *
-                (screen.width < screen.height ? 0.8 : 0.95)
+                  (screen.width < screen.height ? 0.8 : 0.95)
             : min(screen.width, screen.height) * 0.95) /
         base;
     if (maxScale <= minScale) return minScale;

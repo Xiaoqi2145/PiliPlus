@@ -179,6 +179,9 @@ abstract final class SettingBoxKey {
       fullScreenSCWidth = 'fullScreenSCWidth';
 
   static const String minimizeOnExit = 'minimizeOnExit',
+      desktopPipLandscape = 'desktopPipLandscape',
+      desktopPipPortrait = 'desktopPipPortrait',
+      overlayPipLongSide = 'overlayPipLongSide',
       windowSize = 'windowSize',
       windowPosition = 'windowPosition',
       isWindowMaximized = 'isWindowMaximized',

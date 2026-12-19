@@ -38,11 +38,11 @@ import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
+import 'package:PiliPlus/utils/desktop/pip_layout.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/box_ext.dart';
-import 'package:PiliPlus/utils/extension/native_geometry_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
@@ -69,7 +69,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:native_device_orientation/native_device_orientation.dart';
-import 'package:nativeapi/nativeapi.dart' as nativeapi show Size, Rectangle;
+import 'package:nativeapi/nativeapi.dart'
+    as nativeapi
+    show DisplayManager, Rectangle;
 import 'package:path/path.dart' as path;
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -316,57 +318,29 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late nativeapi.Rectangle _lastWindowBounds;
   static nativeapi.Rectangle? _lastPipBounds;
 
-  nativeapi.Rectangle _adjustPipBounds(
-    nativeapi.Rectangle lastRect,
-    nativeapi.Size size,
-    double aspectRatio,
-  ) {
-    final lastSize = lastRect.size;
-    final lastOrientation = lastSize.orientation;
-    final orientation = size.orientation;
-
-    if (lastOrientation != orientation) {
-      final double width, height;
-      switch (orientation) {
-        case .portrait:
-          if (lastSize.width > size.height) {
-            height = min(lastSize.width, _lastWindowBounds.size.height);
-            width = height * aspectRatio;
-          } else {
-            height = size.height;
-            width = size.width;
-          }
-        case .landscape:
-          if (lastSize.height > size.width) {
-            width = lastSize.height;
-            height = width / aspectRatio;
-          } else {
-            height = size.height;
-            width = size.width;
-          }
-      }
-
-      return _lastPipBounds = nativeapi.Rectangle(
-        x: lastRect.x,
-        y: lastRect.y,
-        width: width,
-        height: height,
-      );
-    }
-    return _lastPipBounds = nativeapi.Rectangle(
-      x: lastRect.x,
-      y: lastRect.y,
-      width: lastSize.width,
-      height: lastSize.width / aspectRatio,
-    );
-  }
+  late String _pipSizeKey;
+  late nativeapi.Rectangle _previousPipBounds;
 
   bool updatePipBounds(Window window) {
-    if (isDesktopPip) {
-      _lastPipBounds = window.bounds;
+    if (!isDesktopPip) return false;
+    if (window.isMinimized || window.isMaximized || window.isFullScreen) {
       return true;
     }
-    return false;
+    final bounds = window.bounds;
+    if (bounds.width <= 0 || bounds.height <= 0) return true;
+    _lastPipBounds = bounds;
+    // 自动适配屏幕或只移动窗口时，保留用户上次选择的尺寸。
+    final previous = _previousPipBounds;
+    if ((bounds.width - previous.width).abs() < 1 &&
+        (bounds.height - previous.height).abs() < 1) {
+      return true;
+    }
+    _previousPipBounds = bounds;
+    final long = max(bounds.width, bounds.height);
+    if (setting.isOpen && setting.get(_pipSizeKey) != long) {
+      setting.put(_pipSizeKey, long);
+    }
+    return true;
   }
 
   late final showWindowTitleBar = Pref.showWindowTitleBar;
@@ -383,6 +357,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final window = WindowController.instance.window;
     if (window == null) return;
 
+    updatePipBounds(window);
     isDesktopPip = false;
     if (showWindowTitleBar) window.titleBarStyle = .normal;
     window
@@ -404,38 +379,36 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     if (showWindowTitleBar) window.titleBarStyle = .hidden;
 
-    const shortSide = 280.0;
-    const minShortSide = 160.0;
-    final nativeapi.Size size;
-    final nativeapi.Size minimumSize;
     final state = videoPlayerController!.state;
-    int width = state.width;
-    int height = state.height;
-    if (width == 0) width = this.width ?? 16;
-    if (height == 0) height = this.height ?? 9;
-    final aspectRatio = width / height;
-    if (height > width) {
-      size = nativeapi.Size(width: shortSide, height: shortSide / aspectRatio);
-      minimumSize = nativeapi.Size(
-        width: minShortSide,
-        height: minShortSide / aspectRatio,
-      );
-    } else {
-      size = nativeapi.Size(width: shortSide * aspectRatio, height: shortSide);
-      minimumSize = nativeapi.Size(
-        width: minShortSide * aspectRatio,
-        height: minShortSide,
-      );
-    }
-
-    window.minimumSize = minimumSize;
+    final w = state.width > 0 ? state.width : width ?? 0;
+    final h = state.height > 0 ? state.height : height ?? 0;
+    final aspectRatio = w > 0 && h > 0 ? w / h : 16 / 9;
+    _pipSizeKey = aspectRatio < 1
+        ? SettingBoxKey.desktopPipPortrait
+        : SettingBoxKey.desktopPipLandscape;
+    const displays = nativeapi.DisplayManager.instance;
+    final anchor = _lastPipBounds ?? _lastWindowBounds;
+    final display =
+        displays.getAll().where((d) {
+          final p = d.position;
+          return anchor.x >= p.x &&
+              anchor.x < p.x + d.size.width &&
+              anchor.y >= p.y &&
+              anchor.y < p.y + d.size.height;
+        }).firstOrNull ??
+        displays.getPrimary();
+    final layout = desktopPipLayout(
+      anchor: anchor,
+      workArea: display?.workArea,
+      aspect: aspectRatio,
+      savedLongSide: setting.get(_pipSizeKey),
+    );
+    _previousPipBounds = layout.bounds;
+    window.minimumSize = layout.minimum;
     setAlwaysOnTop(true, window: window);
-    if (_lastPipBounds != null) {
-      window.bounds = _adjustPipBounds(_lastPipBounds!, size, aspectRatio);
-    } else {
-      window.contentSize = size;
-    }
-    window.aspectRatio = aspectRatio;
+    window
+      ..bounds = layout.bounds
+      ..aspectRatio = aspectRatio;
   }
 
   void toggleDesktopPip() {

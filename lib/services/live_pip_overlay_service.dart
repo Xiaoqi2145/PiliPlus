@@ -269,7 +269,7 @@ class _LivePipWidgetState extends State<LivePipWidget>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   double? _left;
   double? _top;
-  double _scale = PipWindowMemory.scale;
+  double _scale = 1;
   double _scaleStart = 1.0; // onScaleStart 时记录的起始 scale,捏合按此累乘
   // 捏合/滚轮中尺寸须与位置同帧生效:位置钳制是瞬时的,尺寸若走 250ms
   // 过渡,边缘处会"位置先瞬移、尺寸后长大"地抽搐
@@ -380,6 +380,7 @@ class _LivePipWidgetState extends State<LivePipWidget>
 
   @override
   void dispose() {
+    PipWindowMemory.flush();
     WidgetsBinding.instance.removeObserver(this);
     _transition.removeListener(_onPhaseChanged);
     widget.plPlayerController.removeStatusLister(_onPlayerStatusChanged);
@@ -518,7 +519,7 @@ class _LivePipWidgetState extends State<LivePipWidget>
           .clamp(0.0, max(0.0, screenSize.height - _height))
           .toDouble();
     });
-    PipWindowMemory.scale = _scale;
+    PipWindowMemory.remember(_baseLong * _scale);
     PipWindowMemory.position = Offset(_left ?? 0, _top ?? 0);
     _startHideTimer();
   }
@@ -532,6 +533,7 @@ class _LivePipWidgetState extends State<LivePipWidget>
       screenSize,
       isVertical: LivePipOverlayService.isVertical,
     );
+    PipWindowMemory.remember(_baseLong * _scale);
     _left = centerX - _width / 2; // _width 已反映新 _scale
     _top = centerY - _height / 2;
     _clampPositionInScreen(screenSize);
@@ -555,14 +557,10 @@ class _LivePipWidgetState extends State<LivePipWidget>
     // 按当前窗口短边分档:手机维持现状,平板/桌面放大
     _baseLong = PipWindowMemory.basePipLong(screenSize);
     _baseShort = PipWindowMemory.basePipShort(screenSize);
-    // 旋转/窗口尺寸变化后按新屏幕重新钳制 scale:竖屏屏拉大后转横屏时
-    // 上限变小,超出即自动缩小;同时回写会话记忆,恢复时保持缩小后的值
-    _scale = PipWindowMemory.clampScaleContinuous(
-      _scale,
+    _scale = PipWindowMemory.scaleFor(
       screenSize,
       isVertical: LivePipOverlayService.isVertical,
     );
-    PipWindowMemory.scale = _scale;
 
     // 恢复上次摆放位置（会话级记忆）；越界（旋转/窗口尺寸变化）时钳回屏内
     _left ??= (PipWindowMemory.position?.dx ?? screenSize.width - _width - 16)
@@ -656,7 +654,6 @@ class _LivePipWidgetState extends State<LivePipWidget>
                       final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
                       _applyScaleAroundCenter(_scale * factor, screenSize);
                     });
-                    PipWindowMemory.scale = _scale;
                     PipWindowMemory.position = Offset(_left!, _top!);
                     if (_showControls) _startHideTimer();
                   }
@@ -726,7 +723,6 @@ class _LivePipWidgetState extends State<LivePipWidget>
                                       });
                                       PipWindowMemory.position =
                                           Offset(_left!, _top!);
-                                      PipWindowMemory.scale = _scale;
                                     },
                                     onScaleEnd: (_) {
                                       setState(() => _instantResize = false);

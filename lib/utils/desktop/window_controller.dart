@@ -2,6 +2,7 @@ import 'dart:async' show Timer;
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/services/pip_transition_coordinator.dart';
 import 'package:PiliPlus/utils/desktop/tray_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -140,6 +141,9 @@ class WindowController {
   }
 
   Future<void> onClose() async {
+    final window = _window;
+    if (window != null) PlPlayerController.instance?.updatePipBounds(window);
+    PipWindowMemory.flush();
     await GStorage.compact();
     await GStorage.close();
     TrayController.instance.dispose();
