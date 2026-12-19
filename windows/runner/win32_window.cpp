@@ -203,12 +203,19 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_ENTERSIZEMOVE:
+      resize_.Begin(child_content_);
+      break;
+    case WM_EXITSIZEMOVE:
+      resize_.End();
+      break;
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
-        // Size and position the child window.
-        MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
-                   rect.bottom - rect.top, TRUE);
+        // Coalesce paints instead of forcing UpdateWindow on every change.
+        SetWindowPos(child_content_, nullptr, 0, 0, rect.right - rect.left,
+                     rect.bottom - rect.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
       }
       return 0;
     }

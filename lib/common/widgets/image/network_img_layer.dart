@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
@@ -6,6 +8,14 @@ import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+
+// ResizeImage uses the decoded pixel size as part of its cache key. Keep
+// nearby Windows grid sizes on one key without changing the layout size.
+int? coverDecodeSize(int? pixels) {
+  if (pixels == null || pixels < 96) return pixels;
+  final step = pixels < 256 ? 16 : 32;
+  return (pixels + step - 1) ~/ step * step;
+}
 
 class NetworkImgLayer extends StatelessWidget {
   const NetworkImgLayer({
@@ -40,6 +50,13 @@ class NetworkImgLayer extends StatelessWidget {
   static Color? reduceLuxColor = Pref.reduceLuxColor;
   static bool reduce = false;
 
+  int? _cacheSize(BuildContext context, double dimension) {
+    final pixels = dimension.cacheSize(context);
+    return Platform.isWindows && type == ImageType.def
+        ? coverDecodeSize(pixels)
+        : pixels;
+  }
+
   @override
   Widget build(BuildContext context) {
     final isEmote = type == ImageType.emote;
@@ -66,9 +83,9 @@ class NetworkImgLayer extends StatelessWidget {
   }) {
     int? memCacheWidth, memCacheHeight;
     if (cacheWidth ?? width <= height) {
-      memCacheWidth = width.cacheSize(context);
+      memCacheWidth = _cacheSize(context, width);
     } else {
-      memCacheHeight = height.cacheSize(context);
+      memCacheHeight = _cacheSize(context, height);
     }
     return CachedNetworkImage(
       gaplessPlayback: true,
@@ -111,7 +128,7 @@ class NetworkImgLayer extends StatelessWidget {
           isAvatar ? Assets.avatarPlaceHolder : Assets.loading,
           width: width,
           height: height,
-          cacheWidth: width.cacheSize(context),
+          cacheWidth: _cacheSize(context, width),
           colorBlendMode: reduce ? BlendMode.modulate : null,
           color: reduce ? reduceLuxColor : null,
         ),

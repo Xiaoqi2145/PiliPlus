@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/scroll_behavior.dart';
 import 'package:PiliPlus/common/widgets/windows_wheel.dart';
 import 'package:PiliPlus/services/windows_media.dart';
@@ -31,6 +32,17 @@ class _Handler extends BaseAudioHandler {
 
 void main() {
   final binding = _Binding();
+  test('连续缩放复用封面解码尺寸且不降低分辨率', () {
+    expect(coverDecodeSize(null), isNull);
+    expect(coverDecodeSize(48), 48);
+    final keys = <int>{};
+    for (var px = 100; px <= 400; px++) {
+      final decoded = coverDecodeSize(px)!;
+      expect(decoded, inInclusiveRange(px, px + 31));
+      keys.add(decoded);
+    }
+    expect(keys.length, 15);
+  });
   testWidgets('wheel accumulates ticks, reverses and clamps', (tester) async {
     final controller = ScrollController();
     await tester.pumpWidget(
