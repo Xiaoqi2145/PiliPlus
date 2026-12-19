@@ -13,7 +13,7 @@ typedef ReadFavorites = Future<LoadingState<FavDetailData>> Function(
   int page,
   String keyword,
   bool global,
-  FavOrderType order,
+  FavOrderType? order,
 );
 
 // Each folder owns its own paging cursor. Replacing a query replaces this
@@ -24,13 +24,13 @@ class FavoriteCollection {
     this.folder, {
     this.keyword = '',
     this.global = false,
-    this.order = FavOrderType.mtime,
+    this.order,
   });
 
   final int folder;
   final String keyword;
   final bool global;
-  final FavOrderType order;
+  final FavOrderType? order;
   final items = <FavDetailItemModel>[];
   final _known = <String>{};
   final selected = <String>{};

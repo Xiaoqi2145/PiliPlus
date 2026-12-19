@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/models_new/fav/fav_detail/media.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
@@ -138,8 +140,11 @@ class FolderSidebar extends StatelessWidget {
                 if (rows.isEmpty) return const Center(child: Text('没有匹配的收藏夹'));
                 return Scrollbar(
                   controller: controller,
+                  thickness: 5,
                   child: ListView.builder(
                     controller: controller,
+                    // Keep both the count and the selected row clear of the thumb.
+                    padding: const EdgeInsets.only(right: 12),
                     itemCount: rows.length,
                     itemBuilder: (context, i) {
                       final folder = rows[i];
@@ -249,11 +254,21 @@ class _DropLabelState extends State<_DropLabel> {
   );
 }
 
+SliverGridDelegateWithFixedCrossAxisCount favoriteGrid(double width) {
+  final columns = math.max(1, (width / 220).floor());
+  final tileWidth = (width - (columns - 1) * 12) / columns;
+  return SliverGridDelegateWithFixedCrossAxisCount(
+    crossAxisCount: columns,
+    mainAxisSpacing: 8,
+    crossAxisSpacing: 12,
+    mainAxisExtent: (tileWidth - 16) * 9 / 16 + 94,
+  );
+}
+
 class FavoriteTile extends StatelessWidget {
   const FavoriteTile({
     super.key,
     required this.item,
-    required this.grid,
     required this.selected,
     required this.selecting,
     required this.onTap,
@@ -261,7 +276,7 @@ class FavoriteTile extends StatelessWidget {
     required this.drag,
   });
   final FavDetailItemModel item;
-  final bool grid, selected, selecting;
+  final bool selected, selecting;
   final VoidCallback onTap;
   final ValueChanged<Offset> onMenu;
   final FavoriteDrag? drag;
@@ -363,12 +378,10 @@ class FavoriteTile extends StatelessWidget {
         onSecondaryTapUp: (d) => onMenu(d.globalPosition),
         child: Padding(
           padding: const EdgeInsets.all(8),
-          child: grid
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [cover, details],
-                )
-              : Row(children: [cover, const SizedBox(width: 14), details]),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [cover, details],
+          ),
         ),
       ),
     );

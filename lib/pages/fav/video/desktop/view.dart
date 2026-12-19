@@ -10,6 +10,7 @@ import 'package:PiliPlus/models_new/fav/fav_detail/media.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
 import 'package:PiliPlus/pages/audio/view.dart';
 import 'package:PiliPlus/pages/fav/video/desktop/collection.dart';
+import 'package:PiliPlus/pages/fav/video/desktop/sorter.dart';
 import 'package:PiliPlus/pages/fav/video/desktop/widgets.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -60,7 +61,7 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
   late FavoriteCollection _data;
   late ScrollController _scroll;
   Timer? _timer;
-  bool _grid = true,
+  bool _sorting = false,
       _collapsed = false,
       _manage = false,
       _busy = false,
@@ -110,6 +111,7 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
 
   void _open(int id, {bool initial = false, FavoriteCollection? query}) {
     _timer?.cancel();
+    _sorting = false;
     if (!initial) {
       _data.clearSelection();
       if (_scroll.hasClients) _data.offset = _scroll.offset;
@@ -127,6 +129,7 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
   }
 
   void _nearEnd() {
+    if (_sorting) return;
     if ((_data.items.isEmpty ||
             (_scroll.hasClients &&
                 _scroll.position.hasContentDimensions &&
@@ -143,31 +146,36 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
     });
   }
 
+  ReadFavorites get _read =>
+      widget.read ??
+      (folder, page, keyword, global, order) => FavHttp.userFavFolderDetail(
+        mediaId: folder,
+        pn: page,
+        ps: FavoriteCollection.pageSize,
+        keyword: keyword,
+        type: global ? 1 : 0,
+        order: order,
+      );
+
   Future<void> _load() async {
     final data = _data;
     if (data.loading || data.end) return;
-    await data.load(
-      widget.read ??
-          (folder, page, keyword, global, order) => FavHttp.userFavFolderDetail(
-            mediaId: folder,
-            pn: page,
-            ps: FavoriteCollection.pageSize,
-            keyword: keyword,
-            type: global ? 1 : 0,
-            order: order,
-          ),
-    );
+    await data.load(_read);
     if (mounted && data == _data) {
       setState(() {});
       _fillViewport();
     }
   }
 
-  void _query({FavOrderType? order, bool refresh = false}) {
+  void _query({
+    FavOrderType? order,
+    bool manual = false,
+    bool refresh = false,
+  }) {
     final id = _data.folder;
     final keyword = _search.text.trim();
     final global = keyword.isNotEmpty && _all;
-    final sort = order ?? _data.order;
+    final sort = manual ? null : order ?? _data.order;
     if (!refresh &&
         keyword == _data.keyword &&
         global == _data.global &&
@@ -385,7 +393,9 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
   });
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || _busy) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent || _busy || _sorting) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     if (_ctrl && key == LogicalKeyboardKey.keyF) {
       _searchFocus.requestFocus();
@@ -426,27 +436,30 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
               if (show) ...[
                 SizedBox(
                   width: width,
-                  child: FolderSidebar(
-                    folders: widget.folders,
-                    current: _folder.id,
-                    controller: widget.sidebar,
-                    filter: _filter,
-                    focus: _filterFocus,
-                    onSelect: (id) {
-                      _focus.requestFocus();
-                      if (id != _folder.id) setState(() => _open(id));
-                    },
-                    onDrop: (id, drag) {
-                      if (drag.source == _data.folder) {
-                        unawaited(
-                          _apply(
-                            _ctrl ? _Action.copy : _Action.move,
-                            drag.keys,
-                            id,
-                          ),
-                        );
-                      }
-                    },
+                  child: AbsorbPointer(
+                    absorbing: _sorting,
+                    child: FolderSidebar(
+                      folders: widget.folders,
+                      current: _folder.id,
+                      controller: widget.sidebar,
+                      filter: _filter,
+                      focus: _filterFocus,
+                      onSelect: (id) {
+                        _focus.requestFocus();
+                        if (id != _folder.id) setState(() => _open(id));
+                      },
+                      onDrop: (id, drag) {
+                        if (drag.source == _data.folder) {
+                          unawaited(
+                            _apply(
+                              _ctrl ? _Action.copy : _Action.move,
+                              drag.keys,
+                              id,
+                            ),
+                          );
+                        }
+                      },
+                    ),
                   ),
                 ),
                 MouseRegion(
@@ -464,25 +477,55 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
                 ),
               ],
               Expanded(
+                key: const ValueKey('favorite-content'),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Column(
-                    children: [
-                      _header(wide),
-                      _tools(box.maxWidth - (show ? width + 9 : 0) >= 640),
-                      if (_selecting) _batch(),
-                      if (_busy) const LinearProgressIndicator(),
-                      Expanded(
-                        child: NotificationListener<ScrollMetricsNotification>(
-                          onNotification: (notification) {
-                            if (notification.depth == 0) _fillViewport();
-                            return false;
+                  child: _sorting
+                      ? FavoriteSorter(
+                          folder: _folder,
+                          read: _read,
+                          write: (sort) =>
+                              FavHttp.sortFav(mediaId: _folder.id, sort: sort),
+                          initialOffset: _data.order == null ? _data.offset : 0,
+                          onClose: (verified, attempted) {
+                            _focus.requestFocus();
+                            setState(() {
+                              if (verified != null) {
+                                _cache[verified.folder] = verified;
+                                _open(verified.folder, query: verified);
+                              } else if (attempted) {
+                                _cache.remove(_data.folder);
+                                _open(_data.folder);
+                              } else {
+                                _open(_data.folder, query: _data);
+                              }
+                            });
                           },
-                          child: _contents(),
+                        )
+                      : Column(
+                          children: [
+                            _header(wide),
+                            _tools(
+                              box.maxWidth - (show ? width + 9 : 0) >= 640,
+                            ),
+                            if (_selecting) _batch(),
+                            if (_busy) const LinearProgressIndicator(),
+                            Expanded(
+                              child:
+                                  NotificationListener<
+                                    ScrollMetricsNotification
+                                  >(
+                                    onNotification: (notification) {
+                                      if (notification.depth == 0) {
+                                        _fillViewport();
+                                      }
+                                      return false;
+                                    },
+                                    child: _contents(),
+                                  ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ],
@@ -592,14 +635,17 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
             ),
           ),
         ),
-        PopupMenuButton<FavOrderType>(
-          tooltip: _data.order.label,
-          initialValue: _data.order,
+        PopupMenuButton<String>(
+          tooltip: _data.order?.label ?? '手动顺序',
+          initialValue: _data.order?.name ?? 'manual',
           icon: roomy ? null : const Icon(Icons.sort),
-          onSelected: (order) => _query(order: order),
+          onSelected: (order) => order == 'manual'
+              ? _query(manual: true)
+              : _query(order: FavOrderType.values.byName(order)),
           itemBuilder: (_) => [
+            const PopupMenuItem(value: 'manual', child: Text('手动顺序')),
             for (final order in FavOrderType.values)
-              PopupMenuItem(value: order, child: Text(order.label)),
+              PopupMenuItem(value: order.name, child: Text(order.label)),
           ],
           child: roomy
               ? Padding(
@@ -611,18 +657,24 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
                     children: [
                       const Icon(Icons.sort, size: 19),
                       const SizedBox(width: 6),
-                      Text(_data.order.label),
+                      Text(_data.order?.label ?? '手动顺序'),
                       const Icon(Icons.arrow_drop_down),
                     ],
                   ),
                 )
               : null,
         ),
-        IconButton(
-          tooltip: _grid ? '列表视图' : '网格视图',
-          icon: Icon(_grid ? Icons.view_list_outlined : Icons.grid_view),
-          onPressed: () => setState(() => _grid = !_grid),
-        ),
+        if (!_selecting && _search.text.isEmpty)
+          IconButton(
+            tooltip: '拖拽排序',
+            icon: const Icon(Icons.low_priority),
+            onPressed: () {
+              _timer?.cancel();
+              _focus.unfocus();
+              if (_scroll.hasClients) _data.offset = _scroll.offset;
+              setState(() => _sorting = true);
+            },
+          ),
         if (!_data.global && roomy)
           FilledButton.tonalIcon(
             onPressed: () =>
@@ -671,29 +723,23 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
           )
         : data.end
         ? Text(data.keyword.isEmpty ? '暂无收藏' : '没有匹配的内容')
-        : const CircularProgressIndicator();
+        : data.loading
+        ? const CircularProgressIndicator()
+        : TextButton(onPressed: _load, child: const Text('加载更多'));
     if (data.items.isEmpty) return Center(child: status());
     return LayoutBuilder(
       builder: (context, box) {
-        final columns = _grid ? math.max(1, (box.maxWidth / 220).floor()) : 1;
-        final width = (box.maxWidth - (columns - 1) * 12) / columns;
         return CustomScrollView(
           key: ObjectKey(data),
           controller: _scroll,
           slivers: [
             SliverGrid.builder(
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 12,
-                mainAxisExtent: _grid ? (width - 16) * 9 / 16 + 94 : 108,
-              ),
+              gridDelegate: favoriteGrid(box.maxWidth),
               itemCount: data.items.length,
               itemBuilder: (context, i) {
                 final item = data.items[i];
                 return FavoriteTile(
                   item: item,
-                  grid: _grid,
                   selecting: _selecting,
                   selected: data.selected.contains(item.resource),
                   drag: data.global || !item.selectable

@@ -25,7 +25,7 @@ void main() {
         int page,
         String q,
         bool all,
-        Object order,
+        Object? order,
       ) async => Success(
         FavDetailData(
           medias: source.skip((page - 1) * 20).take(20).toList(),
@@ -87,8 +87,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('视频100'), findsOneWidget);
-      await tester.tap(find.byTooltip('列表视图'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('列表视图'), findsNothing);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.tap(find.text('视频100'));
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);

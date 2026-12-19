@@ -55,7 +55,7 @@ abstract final class FavHttp {
     required int pn,
     required int ps,
     String keyword = '',
-    FavOrderType order = FavOrderType.mtime,
+    FavOrderType? order = FavOrderType.mtime,
     int type = 0,
     bool pageDesc = false,
   }) async {
@@ -66,7 +66,8 @@ abstract final class FavHttp {
         'pn': pn,
         'ps': ps,
         'keyword': keyword,
-        'order': order.name,
+        // Omitting order requests the folder's manually arranged sequence.
+        if (order != null) 'order': order.name,
         'type': type,
         'tid': 0,
         'platform': 'web',
