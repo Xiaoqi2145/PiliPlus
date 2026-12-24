@@ -12,16 +12,20 @@ abstract class CommonWhisperController<R>
     extends CommonListController<R, Session> {
   SessionPageType get sessionPageType;
 
-  Future<void> onRemove(int index, int talkerId) async {
+  Future<bool> onRemove(int talkerId) async {
     final res = await MsgHttp.removeMsg(talkerId);
     if (res.isSuccess) {
-      loadingState
-        ..value.data!.removeAt(index)
-        ..refresh();
+      loadingState.value.dataOrNull?.removeWhere(
+        (item) =>
+            item.id.privateId.hasTalkerUid() &&
+            item.id.privateId.talkerUid.toInt() == talkerId,
+      );
+      loadingState.refresh();
       SmartDialog.showToast('删除成功');
     } else {
       res.toast();
     }
+    return res.isSuccess;
   }
 
   Future<void> onSetTop(

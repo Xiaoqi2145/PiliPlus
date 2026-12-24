@@ -17,6 +17,9 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 class WhisperDetailController extends CommonListController<RspSessionMsg, Msg> {
+  WhisperDetailController([this.peer]);
+  final Map<String, dynamic>? peer;
+
   late final account = Accounts.main;
 
   late final int talkerId;
@@ -33,7 +36,7 @@ class WhisperDetailController extends CommonListController<RspSessionMsg, Msg> {
   @override
   void onInit() {
     super.onInit();
-    final args = Get.arguments;
+    final args = peer ?? Get.arguments;
     talkerId = args['talkerId'];
     name = args['name'];
     face = args['face'];
@@ -123,6 +126,7 @@ class WhisperDetailController extends CommonListController<RspSessionMsg, Msg> {
           msgType ?? (picMsg != null ? .EN_MSG_TYPE_PIC : .EN_MSG_TYPE_TEXT),
     );
     SmartDialog.dismiss();
+    if (isClosed) return;
     if (res.isSuccess) {
       if (msgType == .EN_MSG_TYPE_DRAW_BACK) {
         loadingState

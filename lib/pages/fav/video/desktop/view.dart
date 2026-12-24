@@ -37,12 +37,14 @@ class DesktopFavorites extends StatefulWidget {
     super.key,
     required this.folders,
     this.initialId,
+    this.onReorder,
     required this.sidebar,
     required this.refreshFolders,
     this.read,
   });
   final List<FavFolderInfo> folders;
   final int? initialId;
+  final ReorderCallback? onReorder;
   final ScrollController sidebar;
   final Future<void> Function() refreshFolders;
   final ReadFavorites? read;
@@ -440,6 +442,7 @@ class _DesktopFavoritesState extends State<DesktopFavorites> {
                     absorbing: _sorting,
                     child: FolderSidebar(
                       folders: widget.folders,
+                      onReorder: _busy ? null : widget.onReorder,
                       current: _folder.id,
                       controller: widget.sidebar,
                       filter: _filter,

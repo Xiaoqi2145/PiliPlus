@@ -4,6 +4,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models_new/fav/fav_detail/data.dart';
 import 'package:PiliPlus/models_new/fav/fav_detail/media.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
+import 'package:PiliPlus/pages/fav/video/controller.dart';
 import 'package:PiliPlus/pages/fav/video/desktop/collection.dart';
 import 'package:PiliPlus/pages/fav/video/desktop/view.dart';
 import 'package:PiliPlus/pages/fav/video/desktop/widgets.dart';
@@ -11,6 +12,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _FailedOrder extends Error {
+  const _FailedOrder() : super('排序失败');
+  @override
+  Future<void> toast() async {}
+}
 
 void main() {
   FavDetailItemModel row(int id) =>
@@ -56,6 +63,87 @@ void main() {
     expect(data.page, 1);
     expect(data.loading, isFalse);
   });
+  test('保存期间禁止重复排序，失败后还原原始顺序', () async {
+    final result = Completer<LoadingState<void>>();
+    final calls = <String>[];
+    final ctrl = FavController(
+      saveOrder: ({required sort}) {
+        calls.add(sort);
+        return result.future;
+      },
+    );
+    addTearDown(ctrl.onClose);
+    final folders = List.generate(
+      4,
+      (i) => FavFolderInfo(id: i + 1, title: '夹$i'),
+    );
+    ctrl.loadingState.value = Success(folders);
+    final saving = ctrl.reorderFolders(1, 3);
+    expect(ctrl.savingOrder.value, isTrue);
+    expect(ctrl.loadingState.value.data!.map((item) => item.id), [1, 3, 4, 2]);
+    await ctrl.reorderFolders(2, 1);
+    expect(calls, ['1,3,4,2']);
+    result.complete(const _FailedOrder());
+    await saving;
+    expect(ctrl.savingOrder.value, isFalse);
+    expect(ctrl.loadingState.value.data, same(folders));
+  });
+
+  testWidgets('拖动收藏夹保存完整顺序，默认夹固定，筛选时禁用拖动', (tester) async {
+    final saved = <String>[];
+    final ctrl = FavController(
+      saveOrder: ({required sort}) async {
+        saved.add(sort);
+        return const Success(null);
+      },
+    );
+    final folders = List.generate(
+      4,
+      (i) => FavFolderInfo(id: i + 1, title: '收藏$i'),
+    );
+    ctrl.loadingState.value = Success(folders);
+    final filter = TextEditingController();
+    final focus = FocusNode();
+    addTearDown(filter.dispose);
+    addTearDown(focus.dispose);
+    addTearDown(ctrl.onClose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FolderSidebar(
+            folders: folders,
+            current: 2,
+            controller: ctrl.scrollController,
+            filter: filter,
+            focus: focus,
+            onSelect: (_) {},
+            onDrop: (_, _) {},
+            onReorder: ctrl.reorderFolders,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final handles = find.byIcon(Icons.drag_indicator);
+    expect(handles, findsNWidgets(3));
+    final gesture = await tester.startGesture(
+      tester.getCenter(handles.last),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(0, -25));
+    await tester.pump();
+    await gesture.moveTo(tester.getCenter(find.text('收藏0')));
+    await tester.pump(const Duration(milliseconds: 350));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(saved, ['1,4,2,3']);
+    await ctrl.reorderFolders(0, 2);
+    expect(saved, hasLength(1));
+    filter.text = '收藏';
+    await tester.pumpAndSettle();
+    expect(handles, findsNothing);
+  });
+
   testWidgets(
     'desktop switch, selection, scroll restoration and inline search',
     (tester) async {
@@ -131,7 +219,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已选 40 项'), findsNothing);
       tester
-          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .widget<CustomScrollView>(
+            find.ancestor(
+              of: find.byType(FavoriteTile).first,
+              matching: find.byType(CustomScrollView),
+            ),
+          )
           .controller!
           .jumpTo(600);
       await tester.pumpAndSettle();
@@ -142,7 +235,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<CustomScrollView>(find.byType(CustomScrollView))
+            .widget<CustomScrollView>(
+              find.ancestor(
+                of: find.byType(FavoriteTile).first,
+                matching: find.byType(CustomScrollView),
+              ),
+            )
             .controller!
             .offset,
         600,

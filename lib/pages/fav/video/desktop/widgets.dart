@@ -94,9 +94,11 @@ class FolderSidebar extends StatelessWidget {
     required this.focus,
     required this.onSelect,
     required this.onDrop,
+    this.onReorder,
   });
   final List<FavFolderInfo> folders;
   final int current;
+  final ReorderCallback? onReorder;
   final ScrollController controller;
   final TextEditingController filter;
   final FocusNode focus;
@@ -138,11 +140,16 @@ class FolderSidebar extends StatelessWidget {
                     .where((e) => e.title.toLowerCase().contains(query))
                     .toList();
                 if (rows.isEmpty) return const Center(child: Text('没有匹配的收藏夹'));
+                final reorder = query.isEmpty && rows.length > 2
+                    ? onReorder
+                    : null;
                 return Scrollbar(
                   controller: controller,
                   thickness: 5,
-                  child: ListView.builder(
-                    controller: controller,
+                  child: ReorderableListView.builder(
+                    scrollController: controller,
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (from, to) => reorder?.call(from, to),
                     // Keep both the count and the selected row clear of the thumb.
                     padding: const EdgeInsets.only(right: 12),
                     itemCount: rows.length,
@@ -150,6 +157,7 @@ class FolderSidebar extends StatelessWidget {
                       final folder = rows[i];
                       final active = current == folder.id;
                       return DragTarget<FavoriteDrag>(
+                        key: ValueKey(folder.id),
                         onWillAcceptWithDetails: (details) =>
                             !folder.full && details.data.source != folder.id,
                         onAcceptWithDetails: (details) =>
@@ -173,15 +181,33 @@ class FolderSidebar extends StatelessWidget {
                                 ),
                                 child: Row(
                                   children: [
-                                    Icon(
-                                      active
-                                          ? Icons.folder
-                                          : Icons.folder_outlined,
-                                      size: 20,
-                                      color: active || hover
-                                          ? colors.primary
-                                          : colors.onSurfaceVariant,
-                                    ),
+                                    if (i > 0 && reorder != null)
+                                      ReorderableDragStartListener(
+                                        index: i,
+                                        child: MouseRegion(
+                                          cursor: SystemMouseCursors.grab,
+                                          child: Tooltip(
+                                            message: '拖动排序',
+                                            child: Icon(
+                                              Icons.drag_indicator,
+                                              size: 20,
+                                              color: active
+                                                  ? colors.primary
+                                                  : colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      Icon(
+                                        active
+                                            ? Icons.folder
+                                            : Icons.folder_outlined,
+                                        size: 20,
+                                        color: active || hover
+                                            ? colors.primary
+                                            : colors.onSurfaceVariant,
+                                      ),
                                     const SizedBox(width: 9),
                                     Expanded(
                                       child: Text(

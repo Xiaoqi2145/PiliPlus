@@ -24,21 +24,24 @@ import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
-import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart' hide TextField;
 import 'package:mime/mime.dart';
 
-const _kMaxExtent = 625.0;
-const _kConstraints = BoxConstraints(maxWidth: _kMaxExtent);
-
 class WhisperDetailPage extends CommonRichTextPubPage {
   const WhisperDetailPage({
     super.key,
     super.autofocus = false,
+    super.onSave,
+    super.items,
+    this.peer,
+    this.closePane,
   });
+
+  final Map<String, dynamic>? peer;
+  final VoidCallback? closePane;
 
   @override
   State<WhisperDetailPage> createState() => _WhisperDetailPageState();
@@ -46,10 +49,20 @@ class WhisperDetailPage extends CommonRichTextPubPage {
 
 class _WhisperDetailPageState
     extends CommonRichTextPubPageState<WhisperDetailPage> {
-  final _whisperDetailController = Get.put(
-    WhisperDetailController(),
-    tag: Utils.makeHeroTag(Get.parameters['talkerId']),
-  );
+  late final WhisperDetailController _whisperDetailController;
+  double get _maxExtent => widget.peer == null ? 625 : 900;
+
+  @override
+  void initState() {
+    super.initState();
+    _whisperDetailController = WhisperDetailController(widget.peer)..onStart();
+  }
+
+  @override
+  void dispose() {
+    _whisperDetailController.onDelete();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +74,9 @@ class _WhisperDetailPageState
     );
     return SimpleScaffold(
       appBar: AppBar(
+        leading: widget.closePane == null
+            ? null
+            : BackButton(onPressed: widget.closePane),
         title: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
@@ -136,11 +152,11 @@ class _WhisperDetailPageState
             ),
             if (_whisperDetailController.mid != null) ...[
               ConstrainedBox(
-                constraints: _kConstraints,
+                constraints: BoxConstraints(maxWidth: _maxExtent),
                 child: _buildInputView(containerColor),
               ),
               ConstrainedBox(
-                constraints: _kConstraints,
+                constraints: BoxConstraints(maxWidth: _maxExtent),
                 child: buildPanelContainer(containerColor),
               ),
             ] else
@@ -157,7 +173,7 @@ class _WhisperDetailPageState
       Success(:final response) =>
         response != null && response.isNotEmpty
             ? ChatListView.separated(
-                maxExtent: _kMaxExtent,
+                maxExtent: _maxExtent,
                 itemCount: response.length,
                 padding: const .all(kChatListPadding),
                 physics: platformAlwaysClampingPhysics,
@@ -323,13 +339,17 @@ class _WhisperDetailPageState
                         imageQuality: 100,
                         requestFullMetadata: false,
                       );
-                      if (pickedFile != null) {
+                      if (mounted && pickedFile != null) {
                         final path = pickedFile.path;
                         SmartDialog.showLoading(msg: '正在上传图片');
                         final result = await MsgHttp.uploadBfs(
                           path: path,
                           biz: 'im',
                         );
+                        if (!mounted) {
+                          SmartDialog.dismiss();
+                          return;
+                        }
                         if (result case Success(:final response)) {
                           final mimeType =
                               lookupMimeType(
@@ -390,7 +410,4 @@ class _WhisperDetailPageState
 
   @override
   Future<void>? onMention([bool fromClick = false]) => null;
-
-  @override
-  void onSave() {}
 }

@@ -11,6 +11,7 @@ import 'package:PiliPlus/grpc/bilibili/app/im/v1.pb.dart'
 import 'package:PiliPlus/grpc/im.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/msg.dart';
+import 'package:PiliPlus/pages/whisper/widgets/layout.dart';
 import 'package:PiliPlus/pages/whisper_secondary/view.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -74,9 +75,15 @@ class WhisperSessionItem extends StatelessWidget {
 
     final theme = Theme.of(context);
 
+    final selection = WhisperSelection.of(context);
+    final selected =
+        item.id.privateId.hasTalkerUid() &&
+        selection?.current == item.id.privateId.talkerUid.toInt();
     return ListTile(
       safeArea: true,
-      tileColor: item.isPinned
+      tileColor: selected
+          ? theme.colorScheme.secondaryContainer
+          : item.isPinned
           ? theme.colorScheme.onInverseSurface.withValues(
               alpha: theme.isDark ? 0.4 : 0.8,
             )
@@ -187,17 +194,19 @@ class WhisperSessionItem extends StatelessWidget {
           }
         }
         if (item.id.privateId.hasTalkerUid()) {
-          Get.toNamed(
-            '/whisperDetail',
-            arguments: {
-              'talkerId': item.id.privateId.talkerUid.toInt(),
-              'name': item.sessionInfo.sessionName,
-              'face': avatar,
-              if (item.sessionInfo.avatar.hasMid())
-                'mid': item.sessionInfo.avatar.mid.toInt(),
-              'isLive': item.sessionInfo.isLive,
-            },
-          );
+          final args = <String, dynamic>{
+            'talkerId': item.id.privateId.talkerUid.toInt(),
+            'name': item.sessionInfo.sessionName,
+            'face': avatar,
+            if (item.sessionInfo.avatar.hasMid())
+              'mid': item.sessionInfo.avatar.mid.toInt(),
+            'isLive': item.sessionInfo.isLive,
+          };
+          if (selection?.open case final open?) {
+            open(args);
+          } else {
+            Get.toNamed('/whisperDetail', arguments: args);
+          }
           return;
         }
 

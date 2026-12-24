@@ -46,6 +46,9 @@ class _FavVideoPageState extends State<FavVideoPage>
         }
         return DesktopFavorites(
           folders: folders,
+          onReorder: _favController.savingOrder.value
+              ? null
+              : _favController.reorderFolders,
           initialId: Get.arguments is FavFolderInfo
               ? (Get.arguments as FavFolderInfo).id
               : null,

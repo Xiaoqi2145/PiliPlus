@@ -82,17 +82,21 @@ class _FavPageState extends State<FavPage> with SingleTickerProviderStateMixin {
           Obx(
             () => _showVideoFavMenu.value
                 ? IconButton(
-                    onPressed: () {
-                      if (_favController.loadingState.value.isSuccess) {
-                        if (!_favController.isEnd) {
-                          SmartDialog.showToast('加载全部收藏夹再排序');
-                          return;
-                        }
-                        Get.to(
-                          FavFolderSortPage(favController: _favController),
-                        );
-                      }
-                    },
+                    onPressed: _favController.savingOrder.value
+                        ? null
+                        : () {
+                            if (_favController.loadingState.value.isSuccess) {
+                              if (!_favController.isEnd) {
+                                SmartDialog.showToast('加载全部收藏夹再排序');
+                                return;
+                              }
+                              Get.to(
+                                FavFolderSortPage(
+                                  favController: _favController,
+                                ),
+                              );
+                            }
+                          },
                     icon: const Icon(Icons.sort),
                     tooltip: '收藏夹排序',
                   )

@@ -105,7 +105,7 @@ void main() {
     await tester.pumpAndSettle();
     final list = find.descendant(
       of: find.byType(FolderSidebar),
-      matching: find.byType(ListView),
+      matching: find.byType(ReorderableListView),
     );
     final selected = find
         .ancestor(of: find.text('音乐0'), matching: find.byType(InkWell))

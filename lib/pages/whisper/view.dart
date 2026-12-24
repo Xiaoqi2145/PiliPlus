@@ -7,6 +7,7 @@ import 'package:PiliPlus/grpc/bilibili/app/im/v1.pb.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/whisper/controller.dart';
 import 'package:PiliPlus/pages/whisper/widgets/item.dart';
+import 'package:PiliPlus/pages/whisper/widgets/layout.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/extension/three_dot_ext.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
@@ -28,6 +29,10 @@ class _WhisperPageState extends State<WhisperPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final padding = MediaQuery.viewPaddingOf(context);
+    return WhisperLayout(child: _list(theme, padding));
+  }
+
+  Widget _list(ThemeData theme, EdgeInsets padding) {
     return SimpleScaffold(
       appBar: AppBar(
         title: const Text('消息'),
@@ -140,7 +145,12 @@ class _WhisperPageState extends State<WhisperPage> {
                     _controller.onSetTop(item, index, isTop, id),
                 onSetMute: (isMuted, talkerUid) =>
                     _controller.onSetMute(item, isMuted, talkerUid),
-                onRemove: (talkerId) => _controller.onRemove(index, talkerId),
+                onRemove: (talkerId) async {
+                  final selection = WhisperSelection.of(context);
+                  if (await _controller.onRemove(talkerId)) {
+                    selection?.removed(talkerId);
+                  }
+                },
               );
             },
             separatorBuilder: (context, index) => divider,
