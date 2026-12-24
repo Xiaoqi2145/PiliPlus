@@ -78,7 +78,7 @@ class VideoReplyReplyPanel extends CommonSlidePage {
             ),
           ],
         ),
-        body: ViewSafeArea(
+        body: ViewSafeArea.horizontal(
           child: VideoReplyReplyPanel(
             enableSlide: false,
             oid: oid,

@@ -66,6 +66,18 @@ typedef _StatusConfig = (
   bool isTransitioning,
 );
 
+const _skipToPrevious = MediaControl(
+  androidIcon: 'drawable/ic_player_skip_previous',
+  label: 'Previous',
+  action: .skipToPrevious,
+);
+
+const _skipToNext = MediaControl(
+  androidIcon: 'drawable/ic_player_skip_next',
+  label: 'Next',
+  action: .skipToNext,
+);
+
 class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   VideoPlayerServiceHandler() {
     // Android 14 dispatches volume keys from the activity straight to the
@@ -94,6 +106,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   Future<void>? Function()? onPlay;
   Future<void>? Function()? onPause;
   Future<void>? Function(Duration position)? onSeek;
+  bool Function()? hasEpisodes;
   Future<void>? Function()? onSkipToNext;
   Future<void>? Function()? onSkipToPrevious;
   ValueGetter<bool>? shouldKeepAlive;
@@ -237,9 +250,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       final tag = playOwner.tag;
       try {
         return switch (playOwner.type) {
-          UgcIntroController _ => Get.find<UgcIntroController>(tag: tag),
-          PgcIntroController _ => Get.find<PgcIntroController>(tag: tag),
-          LocalIntroController _ => Get.find<LocalIntroController>(tag: tag),
+          const (UgcIntroController) => Get.find<UgcIntroController>(tag: tag),
+          const (PgcIntroController) => Get.find<PgcIntroController>(tag: tag),
+          const (LocalIntroController) => Get.find<LocalIntroController>(
+            tag: tag,
+          ),
           _ => throw UnimplementedError(playOwner.type.toString()),
         };
       } catch (_) {
@@ -336,6 +351,15 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   Duration? _lastPos;
   _StatusConfig? _lastConfig;
   int _updateGeneration = 0;
+  // Only a fresh play request can supersede a media-key pause. Native
+  // playing events can arrive late, after the user has already paused.
+  void onLocalPlayRequested() {
+    if (!Platform.isWindows || _interrupted) return;
+    _userPaused = false;
+    _playRequested = true;
+    _lastConfig = null;
+  }
+
   void onUpdateState(
     PlayerStatus status,
     bool isBuffering,
@@ -352,20 +376,6 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     // must not publish over it.
     final generation = ++_updateGeneration;
 
-    // Desktop playback state comes directly from the player. A local resume
-    // after pausing via a media key must also update the system controls.
-    if (Platform.isWindows) {
-      if (status.isPlaying) _userPaused = false;
-      _publishState(
-        status,
-        isBuffering,
-        isLive,
-        position: position,
-        speed: speed,
-      );
-      return;
-    }
-
     if (_userPaused || _interrupted) {
       if (status.isPlaying) return;
       _publishPaused();
@@ -380,7 +390,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     // A media_kit playing=false can arrive just before completed. Delay the
     // paused publication so an automatic item transition or an unexpected
     // media-stream interruption can keep the foreground service alive.
-    if (!status.isPlaying && !isBuffering && !_isTransitioning) {
+    if (!Platform.isWindows &&
+        !status.isPlaying &&
+        !isBuffering &&
+        !_isTransitioning) {
       _pauseTimer?.cancel();
       _pauseTimer = Timer(const Duration(milliseconds: 450), () {
         if (generation != _updateGeneration) return;
@@ -474,6 +487,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  bool get _hasEpisodes {
+    return hasEpisodes?.call() ?? _findIntroController()?.hasEpisodes ?? false;
+  }
+
   void _updateState(
     AudioProcessingState state,
     bool playing,
@@ -483,13 +500,14 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   }) {
     _lastPublishedPosition = position;
     _lastPublishedAt = DateTime.now();
+    final hasEpisodes = !isLive && _hasEpisodes;
     playbackState.add(
       playbackState.value.copyWith(
         processingState: state,
         updatePosition: position,
         speed: speed,
         controls: [
-          if (!isLive) MediaControl.skipToPrevious,
+          if (hasEpisodes) _skipToPrevious,
           if (!isLive)
             const MediaControl(
               androidIcon: 'drawable/ic_player_rewind_10s',
@@ -514,13 +532,17 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
               label: 'Fast Forward',
               action: .fastForward,
             ),
-          if (!isLive) MediaControl.skipToNext,
+          if (hasEpisodes) _skipToNext,
         ],
         // Keep the pre-existing compact view on API < 33 (rewind/play-pause/
         // fast-forward; live has a single play/pause control). The skip
         // controls stay in the expanded notification. These indices must stay
         // in range of the list above or the notification cannot be built.
-        androidCompactActionIndices: isLive ? const [0] : const [1, 2, 3],
+        androidCompactActionIndices: isLive
+            ? const [0]
+            : hasEpisodes
+            ? const [1, 2, 3]
+            : const [0, 1, 2],
         playing: playing,
         systemActions: const {.seek},
       ),

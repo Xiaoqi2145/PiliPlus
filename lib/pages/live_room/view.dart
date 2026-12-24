@@ -5,7 +5,7 @@ import 'dart:ui';
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
-import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/extra_hittest_stack.dart';
 import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
@@ -69,7 +69,18 @@ class LiveRoomPage extends StatefulWidget {
 }
 
 class _LiveRoomPageState extends State<LiveRoomPage>
-    with WidgetsBindingObserver, RouteAware, RouteAwareMixin {
+    with
+        WidgetsBindingObserver,
+        RouteAware,
+        RouteAwareMixin,
+        TickerProviderStateMixin {
+  AnimationController? _toolbarAnimCtr;
+  AnimationController get toolbarAnimCtr =>
+      _toolbarAnimCtr ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 100),
+      );
+
   late final fullScreenSCWidth = Pref.fullScreenSCWidth;
   PlayOwner get _playOwner => (tag: heroTag, type: null);
   final String heroTag = Utils.generateRandomString(6);
@@ -382,6 +393,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void dispose() {
+    _toolbarAnimCtr?.dispose();
     // 小窗正在播本房间、或正在进入小窗时，播放器必须留给小窗，不能销毁
     final isInLivePip = LivePipOverlayService.isCurrentLiveRoom(
       _liveRoomController.roomId,
@@ -480,12 +492,13 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         if (_liveRoomController.isLoaded.value && plPlayerController.isLive) {
           final roomInfoH5 = _liveRoomController.roomInfoH5.value;
           return PLVideoPlayer(
-            maxWidth: width,
-            maxHeight: height,
+            isPipMode: isPipMode || plPlayerController.isDesktopPip,
+            toolbarAnimCtr: toolbarAnimCtr,
             fill: fill,
             alignment: alignment,
             plPlayerController: plPlayerController,
             headerControl: LiveHeaderControl(
+              toolbarAnimCtr: toolbarAnimCtr,
               key: _liveRoomController.headerKey,
               title: roomInfoH5?.roomInfo?.title,
               upName: roomInfoH5?.anchorInfo?.baseInfo?.uname,
@@ -632,7 +645,6 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                     width: maxWidth,
                     height: maxHeight,
                     gaplessPlayback: true,
-                    memCacheWidth: maxWidth.cacheSize(context),
                     imageUrl: ImageUtils.safeThumbnailUrl(appBackground),
                     placeholder: (_, _) => const SizedBox.shrink(),
                   );
@@ -1317,7 +1329,6 @@ class _LiveDanmakuState extends State<LiveDanmaku> {
                 plPlayerController.danmakuController = e;
           },
           option: option,
-          size: widget.size,
         ),
       ),
     );

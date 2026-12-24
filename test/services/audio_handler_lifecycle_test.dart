@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/audio_handler.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -189,6 +191,38 @@ void main() {
     );
     expect(handler.playbackState.value.playing, isFalse);
   });
+
+  test('compact notification buttons always refer to available controls', () {
+    for (final episodes in [false, true]) {
+      handler.hasEpisodes = () => episodes;
+      handler.restoreMediaSession(
+        position: Duration.zero,
+        speed: 1,
+        playing: true,
+        buffering: false,
+      );
+      final state = handler.playbackState.value;
+      expect(state.controls.length, episodes ? 5 : 3);
+      expect(
+        state.androidCompactActionIndices,
+        episodes ? [1, 2, 3] : [0, 1, 2],
+      );
+    }
+  });
+
+  test('local Windows play resumes after a media key pause', () async {
+    await handler.pause();
+    handler
+      ..onLocalPlayRequested()
+      ..onUpdateState(
+        PlayerStatus.playing,
+        false,
+        false,
+        position: Duration.zero,
+        speed: 1,
+      );
+    expect(handler.playbackState.value.playing, isTrue);
+  }, skip: !Platform.isWindows);
 
   test('manual pause publishes immediately', () {
     handler.onUpdateState(

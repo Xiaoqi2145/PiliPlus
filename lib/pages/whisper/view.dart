@@ -3,6 +3,7 @@ import 'package:PiliPlus/common/sliver_single_child_delegate.dart';
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
+import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/grpc/bilibili/app/im/v1.pb.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/whisper/controller.dart';
@@ -24,6 +25,13 @@ class WhisperPage extends StatefulWidget {
 
 class _WhisperPageState extends State<WhisperPage> {
   final _controller = Get.put(WhisperController());
+  late ThemeData theme;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    theme = Theme.of(context);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,9 +111,8 @@ class _WhisperPageState extends State<WhisperPage> {
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            _buildTopItems(theme, padding),
-            SliverPadding(
-              padding: EdgeInsets.only(bottom: padding.bottom + 100),
+            _buildTopItems(),
+            ViewSliverSafeArea.bottom(
               sliver: Obx(() => _buildBody(_controller.loadingState.value)),
             ),
           ],
@@ -165,9 +172,8 @@ class _WhisperPageState extends State<WhisperPage> {
     }
   }
 
-  Widget _buildTopItems(ThemeData theme, EdgeInsets padding) {
-    return SliverPadding(
-      padding: EdgeInsets.only(left: padding.left, right: padding.right),
+  Widget _buildTopItems() {
+    return ViewSliverSafeArea.horizontal(
       sliver: SliverToBoxAdapter(
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,

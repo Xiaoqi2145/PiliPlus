@@ -5,7 +5,10 @@ void normalizeLegacyDlnaControlUrls(DLNADevice device) {
   for (final service in device.info.serviceList) {
     final path = service['controlURL'];
     if (path is String && path.startsWith('_urn:schemas-upnp-org:service:')) {
-      service['controlURL'] = './$path';
+      final base = device.info.URLBase;
+      service['controlURL'] = Uri.parse(base.endsWith('/') ? base : '$base/')
+          .resolve('./$path')
+          .toString();
     }
   }
 }

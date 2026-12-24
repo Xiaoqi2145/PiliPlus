@@ -23,7 +23,8 @@ void main() {
     final device = deviceWithControlUrl(
       '_urn:schemas-upnp-org:service:AVTransport_control',
     );
-    expect(() => device.controlURL('AVTransport'), throwsFormatException);
+    // dlna_dart 0.1.4 also accepts the legacy path directly.
+    final original = device.controlURL('AVTransport');
 
     normalizeLegacyDlnaControlUrls(device);
 
@@ -34,7 +35,7 @@ void main() {
     normalizeLegacyDlnaControlUrls(device);
     expect(
       device.info.serviceList.single['controlURL'],
-      './_urn:schemas-upnp-org:service:AVTransport_control',
+      original,
     );
   });
 

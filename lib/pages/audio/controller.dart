@@ -25,6 +25,7 @@ import 'package:PiliPlus/pages/dynamics_repost/view.dart';
 import 'package:PiliPlus/pages/main_reply/view.dart';
 import 'package:PiliPlus/pages/setting/models/play_settings.dart'
     show kMaxVolume;
+import 'package:PiliPlus/pages/audio/base_controller.dart';
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart';
@@ -61,6 +62,7 @@ class AudioController extends GetxController
         FavMixin,
         BlockConfigMixin,
         BlockMixin,
+        AudioControls,
         AudioNormalizationMixin {
   late Int64 id;
   late Int64 oid;
@@ -79,9 +81,12 @@ class AudioController extends GetxController
   late int cacheAudioQa;
 
   late bool isDragging = false;
+  @override
   final RxInt position = RxInt(0);
+  @override
   final RxInt duration = RxInt(0);
 
+  @override
   late final AnimationController animController;
 
   List<StreamSubscription>? _subscriptions;
@@ -89,8 +94,10 @@ class AudioController extends GetxController
   int? index;
   List<DetailItem>? playlist;
 
+  @override
   late double speed = 1.0;
 
+  @override
   void setSpeed(double value) {
     if (player case final player?) {
       speed = value;
@@ -99,6 +106,7 @@ class AudioController extends GetxController
     }
   }
 
+  @override
   late final Rx<PlayRepeat> playMode = Pref.audioPlayMode.obs;
 
   @override
@@ -120,6 +128,7 @@ class AudioController extends GetxController
   ListOrder order = ListOrder.ORDER_NORMAL;
 
   double? _lastVolume;
+  @override
   late final RxDouble desktopVolume = RxDouble(Pref.desktopVolume);
 
   Timer? _statusTimer;
@@ -137,6 +146,7 @@ class AudioController extends GetxController
     _statusTimer = null;
   }
 
+  @override
   void toggleVolume() {
     if (_lastVolume == null) {
       _lastVolume = desktopVolume.value;
@@ -146,6 +156,7 @@ class AudioController extends GetxController
     }
   }
 
+  @override
   void setVolume(double volume, {bool clearLastVolme = true}) {
     if (clearLastVolme) {
       _lastVolume = null;
@@ -154,6 +165,7 @@ class AudioController extends GetxController
     player?.setVolume(volume * 100);
   }
 
+  @override
   void syncVolume([_]) {
     final volume = desktopVolume.value;
     PlPlayerController.instance
@@ -207,6 +219,9 @@ class AudioController extends GetxController
       ?..onPlay = onPlay
       ..onPause = onPause
       ..onSeek = onSeek
+      ..hasEpisodes = (() =>
+          (playlist?.length ?? 0) > 1 ||
+          (audioItem.value?.parts.length ?? 0) > 1)
       ..onSkipToNext = onSkipToNext
       ..onSkipToPrevious = onSkipToPrevious
       ..shouldKeepAlive = () => _playIntent;
@@ -223,20 +238,24 @@ class AudioController extends GetxController
     }
   }
 
+  @override
   bool isPlaying() {
     return player?.state.playing ?? false;
   }
 
   Future<void>? onPlay() {
+    videoPlayerServiceHandler?.onLocalPlayRequested();
     _playIntent = true;
     return player?.play();
   }
 
+  @override
   Future<void>? onPause() {
     _playIntent = false;
     return player?.pause();
   }
 
+  @override
   Future<void>? onSeek(Duration duration) {
     _updatePlaybackState(position: duration);
     return player?.seek(duration);
@@ -400,12 +419,14 @@ class AudioController extends GetxController
           return;
         }
         position.value = 0;
-        final audio = audios
-            .where((e) => e.id <= cacheAudioQa)
-            .fold<DashItem?>(
-              null,
-              (best, item) => best == null || item.id > best.id ? item : best,
-            ) ??
+        final audio =
+            audios
+                .where((e) => e.id <= cacheAudioQa)
+                .fold<DashItem?>(
+                  null,
+                  (best, item) =>
+                      best == null || item.id > best.id ? item : best,
+                ) ??
             audios.first;
         _onOpenMedia(
           VideoUtils.getCdnUrl(audio.playUrls),
@@ -439,6 +460,7 @@ class AudioController extends GetxController
     if (generation != null && generation != _playGeneration) return;
     await _initPlayerIfNeeded();
     if (generation != null && generation != _playGeneration) return;
+    videoPlayerServiceHandler?.onLocalPlayRequested();
     _playIntent = true;
     _lastAudioUrl = url;
     final extras = audioFilterExtras(volume);
@@ -868,6 +890,7 @@ class AudioController extends GetxController
     );
   }
 
+  @override
   Future<void>? playOrPause() {
     final player = this.player;
     if (player == null) return null;
@@ -875,6 +898,7 @@ class AudioController extends GetxController
     return player.playOrPause();
   }
 
+  @override
   bool playPrev() {
     if (index != null && playlist != null && player != null) {
       final prev = index! - 1;
@@ -886,7 +910,8 @@ class AudioController extends GetxController
     return false;
   }
 
-  bool playNext({bool nextPart = false}) {
+  @override
+  bool playNext({bool nextPart = true}) {
     if (nextPart) {
       if (audioItem.value case DetailItem(:final parts)) {
         if (parts.length > 1) {
@@ -1010,6 +1035,7 @@ class AudioController extends GetxController
       ?..onPlay = null
       ..onPause = null
       ..onSeek = null
+      ..hasEpisodes = null
       ..onSkipToNext = null
       ..onSkipToPrevious = null
       ..shouldKeepAlive = null

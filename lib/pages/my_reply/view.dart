@@ -95,7 +95,7 @@ class _MyReplyState extends State<MyReply> with DynMixin {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           _replies.isNotEmpty
-              ? ViewSliverSafeArea(
+              ? ViewSliverSafeArea.all(
                   sliver: SliverMasonryGrid(
                     crossAxisSpacing: 4,
                     gridDelegate: dynGridDelegate,

@@ -1,6 +1,6 @@
 import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
-import 'package:PiliPlus/common/widgets/scroll_physics.dart' show tabBarView;
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/models/common/pgc_review_type.dart';
 import 'package:PiliPlus/pages/pgc_review/child/controller.dart';
 import 'package:PiliPlus/pages/pgc_review/child/view.dart';
@@ -90,7 +90,7 @@ class _PgcReviewPageState extends State<PgcReviewPage>
             },
           ),
           Expanded(
-            child: tabBarView(
+            child: TabBarView(
               controller: _tabController,
               physics: const NeverScrollableScrollPhysics(),
               children: PgcReviewType.values
@@ -106,13 +106,9 @@ class _PgcReviewPageState extends State<PgcReviewPage>
           ),
         ],
       ),
-      fab: Padding(
-        padding: .only(
-          right: kFloatingActionButtonMargin,
-          bottom:
-              MediaQuery.viewPaddingOf(context).bottom +
-              kFloatingActionButtonMargin,
-        ),
+      fab: ViewSafeArea.bottom(
+        minRight: kFloatingActionButtonMargin,
+        minBottom: kFloatingActionButtonMargin,
         child: FloatingActionButton(
           onPressed: () => showDialog(
             context: context,

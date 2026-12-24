@@ -72,3 +72,12 @@ extension ContextExtensions on BuildContext {
   /// True if the current device is Tablet
   bool get isTablet => isSmallTablet;
 }
+
+
+extension BuildContextExt on BuildContext {
+  void refresh() {
+    if (mounted) {
+      (this as Element).markNeedsBuild();
+    }
+  }
+}
