@@ -212,11 +212,14 @@ class VideoDetailController extends GetxController
   late double videoHeight;
   late double lastPinnedHeight = maxVideoHeight;
 
+  bool _hasVideoConstraints = false;
+
   void onSetVideoConstraints(
     double videoHeight,
     double minVideoHeight,
     double maxVideoHeight,
   ) {
+    _hasVideoConstraints = true;
     this.videoHeight = videoHeight;
     this.minVideoHeight = minVideoHeight;
     this.maxVideoHeight = maxVideoHeight;
@@ -267,7 +270,11 @@ class VideoDetailController extends GetxController
       }
       final newIsVertical = height > width;
       if (_nestedScrollController?.hasClients != true) {
-        videoHeight = newIsVertical ? maxVideoHeight : minVideoHeight;
+        // VideoHeader initializes the heights only in the single-column
+        // layout. Metadata can arrive earlier or in a landscape layout.
+        if (_hasVideoConstraints) {
+          videoHeight = newIsVertical ? maxVideoHeight : minVideoHeight;
+        }
         if (isVertical.rawValue != newIsVertical) {
           isVertical.value = newIsVertical;
           _needRefreshOnDimensionChanged(newIsVertical);

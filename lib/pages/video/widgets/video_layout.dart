@@ -17,10 +17,11 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
+import 'dart:math' as math;
+
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/slotted_helper.dart';
 import 'package:PiliPlus/pages/video/widgets/video_layout_constraints.dart';
-import 'package:flutter/foundation.dart' show clampDouble;
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, RenderObjectVisitor;
 import 'package:flutter/widgets.dart';
@@ -153,70 +154,56 @@ class _RenderVideoLayout extends RenderBox
     final maxHeight = constraints.maxHeight;
     size = constraints.biggest;
 
-    // TODO(dom): impl
-    switch (_layoutType) {
-      case .V:
-        throw ArgumentError();
-      case .HLV:
-      case .HLH:
-      case .HSV:
-      case .HSH:
-      case .SV:
-      case .SH:
+    final top = appBar == null || isFullScreen
+        ? 0.0
+        : math.min(padding.top, maxHeight);
+    if (appBar case final bar?) {
+      bar.layout(BoxConstraints.tightFor(width: maxWidth, height: top));
+      setOffset(bar, .zero);
     }
-
-    Size appBarSize = .zero;
-    final appBar = this.appBar;
-    if (appBar != null) {
-      appBarSize = Size(maxWidth, isFullScreen ? 0.0 : padding.top);
-      appBar.layout(BoxConstraints.tight(appBarSize));
-      setOffset(appBar, .zero);
-    }
-
-    double playerWidth, playerHeight, rightWidth;
     if (isFullScreen) {
-      playerWidth = maxWidth;
-      playerHeight = maxHeight;
-      rightWidth = 0.0;
-    } else {
-      playerWidth =
-          clampDouble(maxHeight / maxWidth * 1.08, 0.5, 0.7) * maxWidth;
-      rightWidth = maxWidth - playerWidth;
-      if (maxWidth >= 720) {
-        rightWidth = clampDouble(rightWidth, 360, 425);
-        playerWidth = maxWidth - rightWidth;
-      }
-      playerHeight = (playerWidth - padding.left) / Style.aspectRatio16x9;
+      player.layout(BoxConstraints.tight(size));
+      setOffset(player, .zero);
+      return;
     }
 
-    final player = this.player;
-    final playerSize = Size(
-      isFullScreen ? playerWidth : playerWidth - padding.left,
-      playerHeight,
+    final width = math.max(0.0, maxWidth - padding.horizontal);
+    final height = maxHeight - top;
+    final usableHeight = math.max(0.0, height - padding.bottom);
+    final vertical = _layoutType == .HLV || _layoutType == .SV;
+    final playerWidth = vertical
+        ? math.min(width / 2, usableHeight / Style.aspectRatio16x9)
+        : math.min(
+            landscapePlayerWidth(width),
+            usableHeight * Style.aspectRatio16x9,
+          );
+    final playerHeight = vertical
+        ? playerWidth * Style.aspectRatio16x9
+        : playerWidth / Style.aspectRatio16x9;
+    final leftPanel = _layoutType == .HLV ? (width - playerWidth) / 2 : 0.0;
+    player.layout(
+      BoxConstraints.tightFor(width: playerWidth, height: playerHeight),
     );
-    player.layout(BoxConstraints.tight(playerSize));
-    setOffset(
-      player,
-      Offset(isFullScreen ? 0.0 : padding.left, appBarSize.height),
-    );
+    setOffset(player, Offset(padding.left + leftPanel, top));
 
-    if (!isFullScreen) {
-      final intro = this.intro;
-      if (intro != null) {
-        final dy = appBarSize.height + playerHeight;
-        final introSize = Size(playerWidth - padding.left, maxHeight - dy);
-        intro.layout(BoxConstraints.tight(introSize));
-        setOffset(intro, Offset(padding.left, dy));
-      }
-
-      final body = this.body;
-      final bodySize = Size(
-        rightWidth - padding.right,
-        maxHeight - appBarSize.height,
+    if (intro case final panel?) {
+      final beside = _layoutType == .HLV;
+      final y = beside ? 0.0 : playerHeight;
+      panel.layout(
+        BoxConstraints.tightFor(
+          width: beside ? leftPanel : playerWidth,
+          height: math.max(0.0, height - y),
+        ),
       );
-      body.layout(BoxConstraints.tight(bodySize));
-      setOffset(body, Offset(playerWidth, appBarSize.height));
+      setOffset(panel, Offset(padding.left, top + y));
     }
+    body.layout(
+      BoxConstraints.tightFor(
+        width: width - leftPanel - playerWidth,
+        height: height,
+      ),
+    );
+    setOffset(body, Offset(padding.left + leftPanel + playerWidth, top));
   }
 
   @override

@@ -17,32 +17,48 @@
 
 // ignore_for_file: constant_identifier_names
 
+import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:flutter/painting.dart' show EdgeInsets;
 import 'package:flutter/rendering.dart' show BoxConstraints;
 
-enum VideoLayoutType { V, HLV, HLH, HSV, HSH, SV, SH }
+enum VideoLayoutType {
+  V,
+  HLV,
+  HLH,
+  SV,
+  SH;
+
+  bool get introInTabs => this == SV || this == SH;
+}
+
+// Keep the sidebar proportional on smaller windows without a jump at 720.
+double landscapePlayerWidth(double width) =>
+    width - (width * .36).clamp(280.0, 425.0).clamp(0.0, width / 2);
 
 VideoLayoutType defineVideoLayoutType(
   BoxConstraints constraints, {
   required bool horizontalScreen,
   required bool isVertical,
+  EdgeInsets padding = EdgeInsets.zero,
 }) {
-  if (!horizontalScreen) return .V;
-
-  // TODO(dom): refa
-  return constraints.isPortrait ? .V : .HLH;
-
-  // final maxWidth = constraints.maxWidth;
-  // final maxHeight = constraints.maxHeight;
-
-  // if (maxWidth / maxHeight >= kScreenRatio) {
-  //   return isVertical ? .HLV : .HLH;
-  // }
-  // if (maxWidth / Style.aspectRatio16x9 < 0.4 * maxHeight) {
-  //   return .V;
-  // }
-  // return isVertical ? .HSV : .HSH;
+  if (!horizontalScreen || constraints.isPortrait) return .V;
+  final width = (constraints.maxWidth - padding.horizontal).clamp(
+    0.0,
+    double.infinity,
+  );
+  final height = (constraints.maxHeight - padding.vertical).clamp(
+    0.0,
+    double.infinity,
+  );
+  if (isVertical) {
+    // Only put the portrait player between two panels if both fit.
+    return width - height / Style.aspectRatio16x9 >= 560 ? .HLV : .SV;
+  }
+  // Move the intro to a tab before it becomes too short to use.
+  final remaining =
+      height - landscapePlayerWidth(width) / Style.aspectRatio16x9;
+  return remaining < 96 ? .SH : .HLH;
 }
 
 class VideoLayoutConstraints extends BoxConstraints {
@@ -112,6 +128,9 @@ class VideoLayoutConstraints extends BoxConstraints {
   final bool isVertical;
   final EdgeInsets padding;
   final VideoLayoutType layoutType;
+
+  // A single-column layout can still be in a landscape window.
+  bool get isWindowPortrait => maxHeight >= maxWidth;
 
   @override
   bool operator ==(Object other) {

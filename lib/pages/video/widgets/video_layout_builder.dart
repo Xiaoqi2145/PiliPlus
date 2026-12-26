@@ -63,6 +63,7 @@ class VideoLayoutBuilder extends AbstractLayoutBuilder<VideoLayoutConstraints> {
     _RenderVideoLayoutBuilder renderObject,
   ) {
     renderObject
+      ..horizontalScreen = horizontalScreen
       ..theme = theme
       ..padding = padding
       ..isVertical = isVertical;
@@ -78,6 +79,7 @@ class _LayoutBuilderElement
     VideoLayoutConstraints layoutInfo,
   ) {
     return lastLayoutInfo != null &&
+        lastLayoutInfo.isWindowPortrait == layoutInfo.isWindowPortrait &&
         lastLayoutInfo.theme == layoutInfo.theme &&
         lastLayoutInfo.padding == layoutInfo.padding &&
         lastLayoutInfo.layoutType == layoutInfo.layoutType &&
@@ -123,7 +125,12 @@ class _RenderVideoLayoutBuilder extends RenderBox
     markNeedsLayout();
   }
 
-  final bool _horizontalScreen;
+  bool _horizontalScreen;
+  set horizontalScreen(bool value) {
+    if (_horizontalScreen == value) return;
+    _horizontalScreen = value;
+    markNeedsLayout();
+  }
 
   EdgeInsets _padding;
   set padding(EdgeInsets value) {
@@ -141,6 +148,7 @@ class _RenderVideoLayoutBuilder extends RenderBox
       isVertical: _isVertical,
       layoutType: defineVideoLayoutType(
         constraints,
+        padding: _padding,
         horizontalScreen: _horizontalScreen,
         isVertical: _isVertical,
       ),

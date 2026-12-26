@@ -1621,6 +1621,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final maxHeight = layoutInfo.maxHeight;
     final layoutType = layoutInfo.layoutType;
 
+    videoDetailController.isPortrait = layoutInfo.isWindowPortrait;
     isPortrait = layoutType == .V;
     isWindowMode = MaxScreenSize.isWindowMode(
       width: maxWidth * videoDetailController.uiScale,
@@ -1638,8 +1639,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         ? null
         : SimpleAppBar(height: padding.top, brightness: colorScheme.brightness);
 
+    final introInTabs = layoutType.introInTabs;
     final showIntro =
-        videoDetailController.isUgc && videoDetailController.showRelatedVideo;
+        introInTabs ||
+        videoDetailController.isFileSource ||
+        (videoDetailController.isUgc && videoDetailController.showRelatedVideo);
 
     return Obx(
       () => VideoLayout(
@@ -1650,13 +1654,15 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           key: videoDetailController.childKey,
           body: ScaffoldLayout(
             appBar: buildTabBar(
-              introText: '相关视频',
-              showIntro: videoDetailController.isFileSource ? true : showIntro,
+              introText: introInTabs ? null : '相关视频',
+              showIntro: showIntro,
             ),
             body: tabBarView(
               controller: videoDetailController.tabCtr,
               children: [
-                if (videoDetailController.isFileSource)
+                if (introInTabs)
+                  videoIntro()
+                else if (videoDetailController.isFileSource)
                   localIntroPanel()
                 else if (showIntro)
                   KeepAliveWrapper(
@@ -1681,19 +1687,24 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         isPortrait: isPortrait,
         isFullScreen: isFullScreen || isPipMode,
         isVertical: videoDetailController.isVertical.value,
-        intro: videoIntro(needRelated: false, needCtr: false),
+        intro: introInTabs
+            ? null
+            : videoIntro(needRelated: false, needCtr: false),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget child = VideoLayoutBuilder(
-      padding: padding,
-      theme: theme.hashCode,
-      isVertical: videoDetailController.isVertical.value,
-      horizontalScreen: videoDetailController.horizontalScreen,
-      builder: _layoutBuilder,
+    Widget child = Obx(
+      () => VideoLayoutBuilder(
+        padding: padding,
+        theme: theme.hashCode,
+        isVertical:
+            videoDetailController.isVertical.value && enableVerticalExpand,
+        horizontalScreen: videoDetailController.horizontalScreen,
+        builder: _layoutBuilder,
+      ),
     );
     if (videoDetailController.plPlayerController.keyboardControl) {
       child = PlayerFocus(
