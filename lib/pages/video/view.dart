@@ -594,7 +594,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         switch (plPlayerController!.playRepeat) {
           case PlayRepeat.singleCycle:
             exitFlag = false;
-            plPlayerController!.play(repeat: true);
+            introController.replayCurrent();
           case PlayRepeat.listOrder:
           case PlayRepeat.listCycle:
           case PlayRepeat.autoPlayRelated:

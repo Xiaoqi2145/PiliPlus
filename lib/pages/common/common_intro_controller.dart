@@ -66,6 +66,16 @@ abstract class CommonIntroController extends GetxController
   bool prevPlay();
   bool nextPlay();
 
+  // 复用当前媒体，由播放器统一处理回到起点、弹幕和音频焦点。
+  void replayCurrent() => videoDetailCtr.plPlayerController.play(repeat: true);
+
+  // 同一投稿的不同分 P 共用 BV 号，必须同时核对 CID。
+  bool isCurrentVideo(BaseEpisodeItem target) =>
+      target.cid == cid.value &&
+      cid.value > 0 &&
+      (target.bvid == null || target.bvid == bvid) &&
+      (target.aid == null || target.aid == aid);
+
   void actionShareVideo(BuildContext context);
 
   void onChangeEpisode(BaseEpisodeItem episode);

@@ -463,7 +463,14 @@ class PgcIntroController extends CommonIntroController {
           return false;
         }
       }
-      onChangeEpisode(episodes[nextIndex]);
+      final next = episodes[nextIndex];
+      if (playRepeat == PlayRepeat.listCycle &&
+          (next.epId ?? next.id) == epId &&
+          isCurrentVideo(next)) {
+        replayCurrent();
+      } else {
+        onChangeEpisode(next);
+      }
       return true;
     } catch (_) {
       return false;

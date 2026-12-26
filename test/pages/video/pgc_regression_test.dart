@@ -22,6 +22,13 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Player extends Fake implements PlPlayerController {
+  int replays = 0;
+
+  @override
+  Future<void> play({bool repeat = false, bool hideControls = true}) async {
+    if (repeat) replays++;
+  }
+
   @override
   PlayRepeat get playRepeat => PlayRepeat.listCycle;
 
@@ -43,8 +50,9 @@ class _Video extends Fake implements VideoDetailController {
   @override
   SourceType sourceType = SourceType.normal;
   @override
-  final PlPlayerController plPlayerController = _Player();
+  final _Player plPlayerController = _Player();
 
+  int urlRequests = 0;
   bool urlSucceeds = true;
 
   @override
@@ -59,7 +67,10 @@ class _Video extends Fake implements VideoDetailController {
   Future<bool> queryVideoUrl({
     bool fromReset = false,
     bool autoFullScreenFlag = false,
-  }) async => urlSucceeds;
+  }) async {
+    urlRequests++;
+    return urlSucceeds;
+  }
 }
 
 class _Pgc extends PgcIntroController {
@@ -146,6 +157,15 @@ void main() {
   tearDownAll(() async {
     await Hive.close();
     await temporaryHive.delete(recursive: true);
+  });
+
+  test('single episode loops without querying the media URL', () {
+    final video = _Video();
+    final controller = _sectionController(video);
+    controller.episodes.removeLast();
+    expect(controller.nextPlay(), isTrue);
+    expect(video.plPlayerController.replays, 1);
+    expect(video.urlRequests, 0);
   });
 
   test('course initialization accepts an absent related-seasons list', () {

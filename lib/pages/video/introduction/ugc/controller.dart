@@ -714,8 +714,8 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
               PlayRepeat.listCycle) {
         return;
       }
-      if (next.bvid == videoDetailCtr.bvid) {
-        videoDetailCtr.plPlayerController.play(repeat: true);
+      if (isCurrentVideo(next)) {
+        replayCurrent();
       } else {
         await onChangeEpisode(next);
       }
@@ -767,7 +767,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
 
       if (episodes.isEmpty) {
         if (playRepeat == PlayRepeat.listCycle) {
-          videoDetailCtr.plPlayerController.play(repeat: true);
+          replayCurrent();
           return true;
         }
         if (playRepeat == PlayRepeat.autoPlayRelated &&
@@ -812,12 +812,14 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         cid = episodes[nextIndex].cid;
       }
 
-      if (cid != this.cid.value) {
-        onChangeEpisode(episodes[nextIndex]);
-        return true;
+      final next = episodes[nextIndex];
+      if (isCurrentVideo(next)) {
+        if (playRepeat != PlayRepeat.listCycle) return false;
+        replayCurrent();
       } else {
-        return false;
+        onChangeEpisode(next);
       }
+      return true;
     } catch (_) {
       return false;
     }
