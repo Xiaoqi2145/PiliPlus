@@ -383,7 +383,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   }
 
   // 动态构建底部控制条
-  Widget buildBottomControl() {
+  Widget buildBottomControl(double playerWidth) {
     final videoDetail = introController.videoDetail.value;
     final isSeason = videoDetail.ugcSeason != null;
     final isPart = videoDetail.hasParts;
@@ -843,28 +843,24 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       ),
     };
 
-    final isNotFileSource = !plPlayerController.isFileSource;
+    final isFileSource = plPlayerController.isFileSource;
 
     List<BottomControlType> userSpecifyItemLeft = [
       .playOrPause,
       .time,
-      if (plPlayerController.isFileSource || anySeason) .skip,
+      if (isFileSource || anySeason) .skip,
     ];
 
-    final flag = isFullScreen || plPlayerController.isDesktopPip;
-    //|| maxWidth >= 500; // TODO(dom): refa
-    final List<BottomControlType> userSpecifyItemRight = [
-      if (isNotFileSource && plPlayerController.showDmChart) .dmChart,
-      if (plPlayerController.isAnim) .superResolution,
-      if (plPlayerController.showViewPoints) .viewPoints,
-      if (plPlayerController.isFileSource || anySeason) .episode,
-      if (flag) .fit,
-      if (isNotFileSource) .aiTranslate,
-      .subtitle,
-      .speed,
-      if (isNotFileSource && flag) .qa,
-      if (!plPlayerController.isDesktopPip) .fullscreen,
-    ];
+    final userSpecifyItemRight = rightBottomControls(
+      playerWidth: playerWidth,
+      isFullScreen: isFullScreen,
+      isDesktopPip: plPlayerController.isDesktopPip,
+      isFileSource: isFileSource,
+      showDmChart: plPlayerController.showDmChart,
+      isAnim: plPlayerController.isAnim,
+      showViewPoints: plPlayerController.showViewPoints,
+      anySeason: anySeason,
+    );
     return PlayerBar(
       left: Row(
         mainAxisSize: .min,
@@ -1616,13 +1612,16 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                     removeSafeArea: plPlayerController.removeSafeArea,
                     child:
                         widget.bottomControl ??
-                        BottomControl(
-                          isPipMode: widget.isPipMode,
-                          isFullScreen: isFullScreen,
-                          toolbarAnimCtr: toolbarAnimCtr,
-                          controller: plPlayerController,
-                          videoDetailController: videoDetailController,
-                          buildBottomControl: buildBottomControl,
+                        LayoutBuilder(
+                          builder: (context, constraints) => BottomControl(
+                            isPipMode: widget.isPipMode,
+                            isFullScreen: isFullScreen,
+                            toolbarAnimCtr: toolbarAnimCtr,
+                            controller: plPlayerController,
+                            videoDetailController: videoDetailController,
+                            buildBottomControl: () =>
+                                buildBottomControl(constraints.maxWidth),
+                          ),
                         ),
                   ),
                 ],
