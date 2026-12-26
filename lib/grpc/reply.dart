@@ -149,14 +149,16 @@ abstract final class ReplyGrpc {
       }
 
       if (response.replies.isEmpty && !response.hasUpTop()) {
-        final offset = response.paginationReply.nextOffset;
-        if (offset.isNotEmpty && !response.cursor.isEnd) {
+        final nextOffset = response.paginationReply.nextOffset;
+        if (nextOffset.isNotEmpty &&
+            nextOffset != offset &&
+            !response.cursor.isEnd) {
           return mainList(
             type: type,
             oid: oid,
             rpid: rpid,
             mode: mode,
-            offset: offset,
+            offset: nextOffset,
           );
         }
       }

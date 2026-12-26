@@ -179,8 +179,31 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     );
 
     _removeIntro(data);
+    filterDuplicateReplies(data.replies, isRefresh: isRefresh);
 
     return false;
+  }
+
+  // 置顶优先，翻页时保留已展示的对象及其本地点赞等状态。
+  // 每次从当前列表取 ID，避免刷新、删除或发评后缓存失效。
+  void filterDuplicateReplies(
+    List<ReplyInfo> replies, {
+    required bool isRefresh,
+  }) {
+    if (replies.isEmpty) return;
+    final seen = <Int64>{};
+    if (!isRefresh) {
+      final current = loadingState.value.dataOrNull;
+      if (current != null) seen.addAll(current.map((item) => item.id));
+    }
+    replies.removeWhere((item) => item.id != Int64.ZERO && !seen.add(item.id));
+    for (final item in replies) {
+      if (item.replies.length < 2) continue;
+      final previewIds = <Int64>{};
+      item.replies.removeWhere(
+        (child) => child.id != Int64.ZERO && !previewIds.add(child.id),
+      );
+    }
   }
 
   void handlePagination({required CursorReply cursor, required String offset}) {

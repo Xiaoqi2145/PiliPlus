@@ -61,13 +61,15 @@ class VideoReplyReplyController extends ReplyController
   }
 
   @override
-  List<ReplyInfo>? getDataList(response) {
+  List<ReplyInfo> getDataList(response) {
     return dialog != null ? response.replies : response.root.replies;
   }
 
   @override
   bool customHandleResponse(bool isRefresh, Success response) {
     final data = response.response;
+    // 在计算定位索引前去重，否则跳转目标会偏移。
+    filterDuplicateReplies(getDataList(data), isRefresh: isRefresh);
 
     if (isRefresh) {
       handleSubjectControl(data.subjectControl);

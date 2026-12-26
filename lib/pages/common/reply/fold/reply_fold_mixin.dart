@@ -1,5 +1,5 @@
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
-    show FoldCard, MainListReply, MixedCard, ReplyInfo;
+    show FoldCard, FoldListResp, MainListReply, MixedCard, ReplyInfo;
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
@@ -16,18 +16,21 @@ mixin BaseReplyFoldMixin<R> on ReplyController<R> {
     }
   }
 
+  Future<LoadingState<FoldListResp>> fetchFoldList() => ReplyGrpc.foldList(
+    oid: oid,
+    type: replyType,
+    pagination: foldCard!.foldPagination,
+  );
+
   Future<void> loadFoldList({bool toast = true}) async {
     if (isLoading) return;
     isLoading = true;
     try {
-      final res = await ReplyGrpc.foldList(
-        oid: oid,
-        type: replyType,
-        pagination: foldCard!.foldPagination,
-      );
+      final res = await fetchFoldList();
       if (isClosed) return;
       if (res case Success(:final response)) {
         foldCard = null;
+        filterDuplicateReplies(response.replies, isRefresh: false);
         count.value += response.replies.length;
         loadingState
           ..value.data!.addAll(response.replies)
