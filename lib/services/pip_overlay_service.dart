@@ -79,7 +79,7 @@ class PipOverlayService {
     );
   }
 
-  static VoidCallback? _onCloseCallback;
+  static ValueChanged<bool>? _onCloseCallback;
   static VoidCallback? _onTapToReturnCallback;
 
   static void onTapToReturn() {
@@ -336,7 +336,7 @@ class PipOverlayService {
     required PlPlayerController plPlayerController,
     required Widget Function(bool isNative, double width, double height)
     videoPlayerBuilder,
-    VoidCallback? onClose,
+    ValueChanged<bool>? onClose,
     VoidCallback? onTapToReturn,
     dynamic controller,
     Map<String, dynamic>? additionalControllers,
@@ -416,6 +416,7 @@ class PipOverlayService {
 
   static void stopPip({
     bool callOnClose = true,
+    bool transferringPlayback = false,
     bool immediate = false,
     bool resetState = true,
     String? targetContextKey,
@@ -498,7 +499,7 @@ class PipOverlayService {
     _setSystemAutoPipEnabled(playerController, keepAutoPip);
 
     // 如果需要清理，先停止播放器
-    if (callOnClose && playerController != null) {
+    if (callOnClose && !transferringPlayback && playerController != null) {
       try {
         // 停止播放但不 dispose，因为其他地方可能还在使用
         playerController.pause();
@@ -528,7 +529,7 @@ class PipOverlayService {
           disposePlayer: disposeSavedOwnerPlayer,
         );
       }
-      closeCallback?.call();
+      closeCallback?.call(transferringPlayback);
     }
 
     if (immediate) {

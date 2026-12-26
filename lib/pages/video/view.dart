@@ -315,10 +315,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                 ),
               ),
       ),
-      onClose: () {
+      onClose: (transferringPlayback) {
         _isEnteringPipMode = false;
-        _logSponsorBlock('PiP closed by user');
-        _handleInAppPipCloseCleanup();
+        _handleInAppPipCloseCleanup(transferringPlayback: transferringPlayback);
       },
       onTapToReturn: () {
         // 不取消 position subscription，让它在新页面继续工作
@@ -368,8 +367,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
-  /// 用户主动关闭小窗（点 X）后的收尾：暂停播放并落盘进度
-  void _handleInAppPipCloseCleanup() {
+  /// 交接时仍保存进度、释放旧页面引用，但不能暂停共享播放器。
+  void _handleInAppPipCloseCleanup({required bool transferringPlayback}) {
     if (videoDetailController.plPlayerController.isCloseAll) {
       return;
     }
@@ -388,6 +387,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       }
       videoDetailController.makeHeartBeat();
       if (mounted) {
+        if (transferringPlayback) return;
         // owner 页面仍在路由栈内，只能暂停：dispose 会消耗页面持有的
         // _playerCount，返回后 setDataSource 会因计数为 0 静默中止，
         // 播放器区域永久黑屏且失去交互
@@ -830,9 +830,14 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           targetContextKey: targetContextKey,
         );
       } else {
-        // 小窗播的是别的视频：必须立即关闭，否则两份播放同时进行
+        // 续播时由 setDataSource 负责中断旧媒体。手动 pause 异步释放
+        // 音频焦点，可能在目标视频已开始播放后才完成。
         _logSponsorBlock('didPopNext() closing PiP for different video');
-        PipOverlayService.stopPip(callOnClose: true, immediate: true);
+        PipOverlayService.stopPip(
+          immediate: true,
+          transferringPlayback: videoDetailController.autoPlay &&
+              videoDetailController.playerStatus == PlayerStatus.playing,
+        );
       }
       _resetEnteringPipFlags();
     } else if (_isEnteringPipMode || videoDetailController.isEnteringPip) {
