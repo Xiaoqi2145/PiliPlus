@@ -1,4 +1,5 @@
 import 'dart:async' show Timer, StreamSubscription;
+import 'dart:io' show Platform;
 
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
@@ -268,7 +269,7 @@ mixin BaseAudioController<T>
         if (isDragging) return;
         final seconds = position.inSeconds;
         if (seconds != this.position.value) {
-          if (seconds == 0 && playerStatus.isPlaying) {
+          if ((seconds == 0 || Platform.isWindows) && playerStatus.isPlaying) {
             updatePlaybackState(position: position);
           }
           this.position.value = seconds;

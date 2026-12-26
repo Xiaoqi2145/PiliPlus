@@ -304,6 +304,7 @@ class AudioController extends GetxController
       extraId: extraId,
       order: order,
     );
+    if (isClosed) return;
     if (res case Success(:final response)) {
       if (isInit) {
         late final paginationReply = response.paginationReply;
@@ -312,8 +313,10 @@ class AudioController extends GetxController
         final index = response.list.indexWhere((e) => e.item.oid == oid);
         if (index != -1) {
           this.index = index;
-          _updateCurrItem(response.list[index]);
           playlist = response.list;
+          _updateCurrItem(response.list[index]);
+          // A supplied URL can start playing before playlist metadata arrives.
+          if (Platform.isWindows && player != null) _updatePlaybackState();
         }
       } else if (isLoadPrev) {
         _prev = response.reachStart ? null : response.paginationReply.prev;
@@ -507,7 +510,7 @@ class AudioController extends GetxController
       _playerStatus,
       buffering,
       false,
-      position: position ?? player!.state.position,
+      position: position ?? player?.state.position ?? .zero,
       speed: speed,
       debugLabel: debugLabel,
     );
@@ -546,7 +549,7 @@ class AudioController extends GetxController
         if (isDragging) return;
         final seconds = position.inSeconds;
         if (seconds != this.position.value) {
-          if (seconds == 0 && _playerStatus.isPlaying) {
+          if ((seconds == 0 || Platform.isWindows) && _playerStatus.isPlaying) {
             _updatePlaybackState(position: position);
           }
           this.position.value = seconds;
@@ -894,8 +897,7 @@ class AudioController extends GetxController
   Future<void>? playOrPause() {
     final player = this.player;
     if (player == null) return null;
-    _playIntent = !player.state.playing;
-    return player.playOrPause();
+    return player.state.playing ? onPause() : onPlay();
   }
 
   @override

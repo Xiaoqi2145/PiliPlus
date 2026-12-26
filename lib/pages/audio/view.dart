@@ -11,8 +11,6 @@ import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/progress_bar/audio_video_progress_bar.dart';
 import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
-import 'package:PiliPlus/common/widgets/scroll_physics.dart'
-    show platformClampingPhysics;
 import 'package:PiliPlus/common/widgets/selection_text.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
@@ -40,6 +38,7 @@ import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/context_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
+import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
@@ -160,26 +159,83 @@ class _AudioPageState extends State<AudioPage> {
         minLeft: 20,
         minRight: 20,
         minBottom: 30,
-        child: AudioLayout(
-          left: _isOnline ? _buildOnlineInfo() : _buildOfflineInfo(),
-          right: Column(
-            mainAxisSize: .min,
-            crossAxisAlignment: .start,
-            children: [
-              if (_isOnline)
-                Obx(() {
-                  final audioItem = _onlineController.audioItem.value;
-                  if (audioItem != null) {
-                    return _buildActions(audioItem);
-                  }
-                  return const SizedBox.shrink();
-                }),
-              const SizedBox(height: 25),
-              _buildProgressBar(),
-              _buildDuration(),
-              _buildControls(),
-            ],
-          ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final wide = !box.isPortrait;
+            return AudioLayout(
+              wide: wide,
+              cover: Obx(() {
+                final url = _isOnline
+                    ? _onlineController.audioItem.value?.arc.cover.http2https
+                    : _offlineController.audioItem.value?.entryDirPath;
+                if (url == null) return const SizedBox.shrink();
+                final cover = _isOnline
+                    ? url
+                    : path.join(url, PathUtils.coverName);
+                final square = _isOnline && !_controller.isUgc;
+                return LayoutBuilder(
+                  builder: (context, bounds) {
+                    final ratio = square ? 1.0 : 302 / 170;
+                    final height = wide
+                        ? (bounds.maxWidth / ratio).clamp(0.0, bounds.maxHeight)
+                        : 170.0;
+                    final width = height * ratio;
+                    return GestureDetector(
+                      onTap: () => PageUtils.imageView(
+                        imgList: [
+                          if (_isOnline)
+                            SourceModel(url: cover)
+                          else
+                            SourceModel(url: cover, sourceType: .fileImage),
+                        ],
+                      ),
+                      child: fromHero(
+                        tag: cover,
+                        child: ClipRRect(
+                          borderRadius: wide
+                              ? BorderRadius.circular(20)
+                              : Style.mdRadius,
+                          child: _isOnline
+                              ? NetworkImgLayer(
+                                  src: cover,
+                                  width: width,
+                                  height: height,
+                                  isCacheWidth: false,
+                                )
+                              : Image.file(
+                                  File(cover),
+                                  fit: .cover,
+                                  width: width,
+                                  height: height,
+                                  cacheHeight: height.cacheSize(context),
+                                ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              }),
+              info: _isOnline
+                  ? _buildOnlineInfo(wide)
+                  : _buildOfflineInfo(wide),
+              actions: _isOnline
+                  ? Obx(() {
+                      final item = _onlineController.audioItem.value;
+                      return item == null
+                          ? const SizedBox.shrink()
+                          : _buildActions(item);
+                    })
+                  : null,
+              controls: Column(
+                mainAxisSize: .min,
+                children: [
+                  _buildProgressBar(),
+                  _buildDuration(),
+                  _buildControls(wide),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -1060,7 +1116,7 @@ class _AudioPageState extends State<AudioPage> {
     );
   }
 
-  Widget _buildControls() {
+  Widget _buildControls(bool wide) {
     return Row(
       mainAxisAlignment: .spaceEvenly,
       children: [
@@ -1081,6 +1137,13 @@ class _AudioPageState extends State<AudioPage> {
           ),
         ),
         IconButton(
+          style: wide
+              ? IconButton.styleFrom(
+                  backgroundColor: colorScheme.primary,
+                  foregroundColor: colorScheme.onPrimary,
+                  padding: const EdgeInsets.all(12),
+                )
+              : null,
           onPressed: _controller.playOrPause,
           icon: AnimatedIcon(
             size: 40,
@@ -1103,88 +1166,54 @@ class _AudioPageState extends State<AudioPage> {
     );
   }
 
-  Widget _buildOfflineInfo() {
+  Widget _buildOfflineInfo(bool wide) {
     return Obx(() {
       final audioItem = _offlineController.audioItem.value;
       if (audioItem != null) {
-        final coverPath = path.join(
-          audioItem.entryDirPath,
-          PathUtils.coverName,
-        );
         return Column(
+          crossAxisAlignment: .start,
           children: [
-            Expanded(
-              child: Center(
-                child: ListView(
-                  padding: .zero,
-                  shrinkWrap: true,
-                  physics: platformClampingPhysics,
-                  children: [
-                    Center(
-                      child: GestureDetector(
-                        onTap: () => PageUtils.imageView(
-                          imgList: [
-                            SourceModel(url: coverPath, sourceType: .fileImage),
-                          ],
-                        ),
-                        child: fromHero(
-                          tag: coverPath,
-                          child: ClipRRect(
-                            borderRadius: Style.mdRadius,
-                            child: Image.file(
-                              File(coverPath),
-                              fit: .cover,
-                              width: 302,
-                              height: 170,
-                              cacheHeight: 170.cacheSize(context),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SelectionText(
-                      audioItem.title,
-                      style: const TextStyle(height: 1.7, fontSize: 16),
-                    ),
-                    if (audioItem.pageData?.part case final part?)
-                      if (part != audioItem.title)
-                        Text(
-                          part,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                    if (audioItem.ep?.showTitle case final showTitle?)
-                      Text(
-                        showTitle,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                    if (audioItem.ownerName != null) ...[
-                      GestureDetector(
-                        behavior: .opaque,
-                        onTap: () {
-                          _controller.onPause();
-                          Get.toNamed('/member?mid=${audioItem.ownerId}');
-                        },
-                        child: Text('UP: ${audioItem.ownerName}'),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    GestureDetector(
-                      onTap: () => Utils.copyText(audioItem.bvid),
-                      child: Text(
-                        audioItem.bvid,
-                        style: TextStyle(color: colorScheme.secondary),
-                      ),
-                    ),
-                  ],
+            SelectionText(
+              audioItem.title,
+              style: wide
+                  ? Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w600)
+                  : const TextStyle(height: 1.7, fontSize: 16),
+            ),
+            if (audioItem.pageData?.part case final part?)
+              if (part != audioItem.title)
+                Text(
+                  part,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
+            if (audioItem.ep?.showTitle case final showTitle?)
+              Text(
+                showTitle,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            const SizedBox(height: 12),
+            if (audioItem.ownerName != null) ...[
+              GestureDetector(
+                behavior: .opaque,
+                onTap: () {
+                  _controller.onPause();
+                  Get.toNamed('/member?mid=${audioItem.ownerId}');
+                },
+                child: Text('UP: ${audioItem.ownerName}'),
+              ),
+              const SizedBox(height: 10),
+            ],
+            GestureDetector(
+              onTap: () => Utils.copyText(audioItem.bvid),
+              child: Text(
+                audioItem.bvid,
+                style: TextStyle(color: colorScheme.secondary),
               ),
             ),
           ],
@@ -1194,108 +1223,92 @@ class _AudioPageState extends State<AudioPage> {
     });
   }
 
-  Widget _buildOnlineInfo() {
+  Widget _buildOnlineInfo(bool wide) {
     return Obx(() {
       final audioItem = _onlineController.audioItem.value;
       if (audioItem != null) {
-        final cover = audioItem.arc.cover.http2https;
         return Column(
+          crossAxisAlignment: .start,
           children: [
-            Expanded(
-              child: Center(
-                child: ListView(
-                  padding: .zero,
-                  shrinkWrap: true,
-                  physics: platformClampingPhysics,
+            SelectionText(
+              audioItem.arc.title,
+              style: wide
+                  ? Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w600)
+                  : const TextStyle(height: 1.7, fontSize: 16),
+            ),
+            const SizedBox(height: 12),
+            if (audioItem.owner.hasName()) ...[
+              GestureDetector(
+                behavior: .opaque,
+                onTap: () {
+                  _controller.onPause();
+                  Get.toNamed('/member?mid=${audioItem.owner.mid}');
+                },
+                child: Row(
+                  spacing: 6,
+                  mainAxisSize: .min,
                   children: [
-                    Center(
-                      child: GestureDetector(
-                        onTap: () => PageUtils.imageView(
-                          imgList: [SourceModel(url: cover)],
-                        ),
-                        child: fromHero(
-                          tag: cover,
-                          child: NetworkImgLayer(
-                            src: cover,
-                            width: _controller.isUgc ? 302 : 170,
-                            height: 170,
-                            isCacheWidth: false,
-                          ),
-                        ),
+                    if (audioItem.owner.hasAvatar())
+                      NetworkImgLayer(
+                        src: audioItem.owner.avatar,
+                        width: 22,
+                        height: 22,
+                        type: .avatar,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    SelectionText(
-                      audioItem.arc.title,
-                      style: const TextStyle(height: 1.7, fontSize: 16),
-                    ),
-                    const SizedBox(height: 12),
-                    if (audioItem.owner.hasName()) ...[
-                      GestureDetector(
-                        behavior: .opaque,
-                        onTap: () {
-                          _controller.onPause();
-                          Get.toNamed('/member?mid=${audioItem.owner.mid}');
-                        },
-                        child: Row(
-                          spacing: 6,
-                          mainAxisSize: .min,
-                          children: [
-                            if (audioItem.owner.hasAvatar())
-                              NetworkImgLayer(
-                                src: audioItem.owner.avatar,
-                                width: 22,
-                                height: 22,
-                                type: .avatar,
-                              ),
-                            Text(
-                              audioItem.owner.name,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    Row(
-                      children: [
-                        Icon(
-                          size: 14,
-                          Icons.headphones_outlined,
-                          color: colorScheme.outline,
-                        ),
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text:
-                                    ' ${NumUtils.numFormat(audioItem.stat.view)}   '
-                                    '${DateFormatUtils.dateFormat(audioItem.arc.publish.toInt(), long: DateFormatUtils.longFormatD)}   ',
-                              ),
-                              TextSpan(
-                                text: audioItem.arc.displayedOid,
-                                style: TextStyle(color: colorScheme.secondary),
-                                recognizer: NoDeadlineTapGestureRecognizer()
-                                  ..onTap = () => Utils.copyText(
-                                    audioItem.arc.displayedOid,
-                                  ),
-                              ),
-                            ],
-                          ),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: colorScheme.outline,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (audioItem.arc.hasDesc()) ...[
-                      const SizedBox(height: 10),
-                      SelectionText(audioItem.arc.desc),
-                    ],
+                    Flexible(child: Text(audioItem.owner.name)),
                   ],
                 ),
               ),
+              const SizedBox(height: 10),
+            ],
+            Row(
+              children: [
+                Icon(
+                  size: 14,
+                  Icons.headphones_outlined,
+                  color: colorScheme.outline,
+                ),
+                Flexible(
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text:
+                              ' ${NumUtils.numFormat(audioItem.stat.view)}   '
+                              '${DateFormatUtils.dateFormat(audioItem.arc.publish.toInt(), long: DateFormatUtils.longFormatD)}   ',
+                        ),
+                        TextSpan(
+                          text: audioItem.arc.displayedOid,
+                          style: TextStyle(color: colorScheme.secondary),
+                          recognizer: NoDeadlineTapGestureRecognizer()
+                            ..onTap = () => Utils.copyText(
+                              audioItem.arc.displayedOid,
+                            ),
+                        ),
+                      ],
+                    ),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colorScheme.outline,
+                    ),
+                  ),
+                ),
+              ],
             ),
+            if (audioItem.arc.hasDesc()) ...[
+              const SizedBox(height: 10),
+              if (wide) const Divider(height: 32),
+              SelectionText(
+                audioItem.arc.desc,
+                style: wide
+                    ? TextStyle(
+                        height: 1.65,
+                        color: colorScheme.onSurfaceVariant,
+                      )
+                    : null,
+              ),
+            ],
           ],
         );
       }

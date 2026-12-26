@@ -15,101 +15,89 @@
  * along with PiliPlus.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// ignore_for_file: library_private_types_in_public_api
-
-import 'package:PiliPlus/common/widgets/slotted_helper.dart';
-import 'package:PiliPlus/utils/extension/size_ext.dart';
-import 'package:flutter/rendering.dart' show BoxHitTestResult;
 import 'package:flutter/widgets.dart';
 
-enum _AudioLayoutType { left, right }
-
-class AudioLayout
-    extends SlottedMultiChildRenderObjectWidget<_AudioLayoutType, RenderBox> {
+class AudioLayout extends StatelessWidget {
   const AudioLayout({
     super.key,
-    required this.left,
-    required this.right,
+    required this.cover,
+    required this.info,
+    required this.controls,
+    this.actions,
+    required this.wide,
   });
-
-  final Widget left;
-  final Widget right;
-
-  @override
-  Widget? childForSlot(_AudioLayoutType slot) => switch (slot) {
-    .left => left,
-    .right => right,
-  };
+  final Widget cover, info, controls;
+  final Widget? actions;
+  final bool wide;
 
   @override
-  _RenderAudioLayout createRenderObject(BuildContext context) {
-    return _RenderAudioLayout();
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final minimum = wide ? 240.0 : 280.0;
+        if (box.maxHeight >= minimum) return _content();
+        return SingleChildScrollView(
+          child: SizedBox(height: minimum, child: _content()),
+        );
+      },
+    );
   }
 
-  @override
-  Iterable<_AudioLayoutType> get slots => _AudioLayoutType.values;
-}
-
-class _RenderAudioLayout extends RenderBox
-    with SlottedContainerRenderObjectMixin<_AudioLayoutType, RenderBox> {
-  RenderBox get left => childForSlot(.left)!;
-  RenderBox get right => childForSlot(.right)!;
-
-  @override
-  void performLayout() {
-    final constraints = this.constraints;
-    final maxWidth = constraints.maxWidth;
-    final maxHeight = constraints.maxHeight;
-    size = constraints.biggest;
-    final looseC = constraints.loosen();
-    final isPortrait = size.isPortrait;
-
-    final left = this.left;
-    final right = this.right;
-    if (isPortrait) {
-      const padding = 10.0;
-      final rightSize = (right..layout(looseC, parentUsesSize: true)).size;
-      final lefHeight = maxHeight - rightSize.height;
-      setOffset(right, Offset(0.0, lefHeight));
-
-      left.layout(
-        BoxConstraints.tightFor(width: maxWidth, height: lefHeight - padding),
+  Widget _content() {
+    final details = SingleChildScrollView(
+      primary: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!wide) ...[Center(child: cover), const SizedBox(height: 12)],
+          info,
+        ],
+      ),
+    );
+    if (!wide) {
+      return Column(
+        children: [
+          Expanded(child: Center(child: details)),
+          const SizedBox(height: 10),
+          ?actions,
+          const SizedBox(height: 25),
+          controls,
+        ],
       );
-      setOffset(left, .zero);
-    } else {
-      final childWidth = maxWidth / 2;
-
-      left.layout(
-        BoxConstraints.tightFor(width: childWidth, height: maxHeight),
-      );
-      setOffset(left, .zero);
-
-      final rightSize =
-          (right..layout(
-                BoxConstraints(maxWidth: childWidth, maxHeight: maxHeight),
-                parentUsesSize: true,
-              ))
-              .size;
-      setOffset(right, Offset(childWidth, (maxHeight - rightSize.height) / 2));
     }
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    void doPaint(RenderBox child) {
-      context.paintChild(child, getOffset(child) + offset);
-    }
-
-    doPaint(left);
-    doPaint(right);
-  }
-
-  @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    for (final child in children) {
-      final isHit = onHitTest(child, result, position: position);
-      if (isHit) return true;
-    }
-    return false;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1160, maxHeight: 620),
+        child: LayoutBuilder(
+          builder: (context, box) => Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: details),
+                    if (actions != null) ...[
+                      const SizedBox(height: 24),
+                      actions!,
+                    ],
+                  ],
+                ),
+              ),
+              SizedBox(width: box.maxWidth * .07),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: Center(heightFactor: 1, child: cover)),
+                    const SizedBox(height: 20),
+                    controls,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
