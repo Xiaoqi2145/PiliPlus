@@ -29,7 +29,6 @@ import 'package:PiliPlus/pages/audio/base_controller.dart';
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart';
-import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
@@ -44,8 +43,6 @@ import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
-import 'package:PiliPlus/utils/storage.dart';
-import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
@@ -62,8 +59,8 @@ class AudioController extends GetxController
         FavMixin,
         BlockConfigMixin,
         BlockMixin,
-        AudioControls,
-        AudioNormalizationMixin {
+        AudioNormalizationMixin,
+        AudioControls {
   late Int64 id;
   late Int64 oid;
   late List<Int64> subId;
@@ -123,13 +120,9 @@ class AudioController extends GetxController
   int _streamRecoveryGeneration = 0;
   bool _streamRecoveryInProgress = false;
   bool _playIntent = false;
-  String? _lastAudioUrl;
+  Media? _lastAudio;
 
   ListOrder order = ListOrder.ORDER_NORMAL;
-
-  double? _lastVolume;
-  @override
-  late final RxDouble desktopVolume = RxDouble(Pref.desktopVolume);
 
   Timer? _statusTimer;
 
@@ -144,34 +137,6 @@ class AudioController extends GetxController
   void _stopStatusTimer() {
     _statusTimer?.cancel();
     _statusTimer = null;
-  }
-
-  @override
-  void toggleVolume() {
-    if (_lastVolume == null) {
-      _lastVolume = desktopVolume.value;
-      setVolume(0, clearLastVolme: false);
-    } else {
-      setVolume(_lastVolume!);
-    }
-  }
-
-  @override
-  void setVolume(double volume, {bool clearLastVolme = true}) {
-    if (clearLastVolme) {
-      _lastVolume = null;
-    }
-    desktopVolume.value = volume;
-    player?.setVolume(volume * 100);
-  }
-
-  @override
-  void syncVolume([_]) {
-    final volume = desktopVolume.value;
-    PlPlayerController.instance
-      ?..volume.value = volume
-      ..videoPlayerController?.setVolume(volume * 100);
-    GStorage.setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
   }
 
   @override
@@ -465,15 +430,15 @@ class AudioController extends GetxController
     if (generation != null && generation != _playGeneration) return;
     videoPlayerServiceHandler?.onLocalPlayRequested();
     _playIntent = true;
-    _lastAudioUrl = url;
-    final extras = audioFilterExtras(volume);
+    final media = buildAudioMedia(url, start: _start, volume: volume);
+    _lastAudio = media;
     player
       ?..setMediaHeader(
         userAgent: ua,
         // mpv cannot clear referer option
         headers: {'Referer': ?referer},
       )
-      ..open(Media(url, start: _start, extras: extras));
+      ..open(media);
     _start = null;
   }
 
@@ -525,7 +490,7 @@ class AudioController extends GetxController
         options: {
           if (Platform.isAndroid) 'ao': Pref.audioOutput,
           'volume': PlatformUtils.isDesktop
-              ? (desktopVolume.value * 100).toString()
+              ? '100'
               : Pref.playerVolume.toString(),
           // 音量上限。mpv 的 volume-max 默认会截断高于 100(部分版本 130)的音量，
           // 使设置里的音量档位失效：移动端 Pref.playerVolume 可选 100~300%，
@@ -543,6 +508,8 @@ class AudioController extends GetxController
       player = null;
       return;
     }
+    await initDesktopVolume();
+    if (isClosed) return;
     final stream = player!.stream;
     _subscriptions = [
       stream.position.listen((position) {
@@ -644,9 +611,9 @@ class AudioController extends GetxController
           return;
         }
         try {
-          if (_lastAudioUrl case final url?) {
+          if (_lastAudio case final media?) {
             await player.open(
-              Media(url, start: player.state.position),
+              media.copyWith(start: player.state.position),
               play: true,
             );
             if (!player.state.playing) {

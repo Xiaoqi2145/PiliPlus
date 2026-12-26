@@ -1,6 +1,8 @@
 import 'dart:async' show Timer, StreamSubscription;
 import 'dart:io' show Platform;
 
+import 'package:PiliPlus/models/common/audio_normalization.dart';
+import 'package:PiliPlus/models/video/play/url.dart' show Volume;
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -20,19 +22,62 @@ import 'package:flutter/widgets.dart'
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 
-mixin AudioControls on GetxController, BlockConfigMixin, BlockMixin {
+mixin AudioControls
+    on GetxController, BlockConfigMixin, BlockMixin, AudioNormalizationMixin {
   RxInt get position;
   RxInt get duration;
-  RxDouble get desktopVolume;
+
   Rx<PlayRepeat> get playMode;
   AnimationController get animController;
   double get speed;
   set speed(double value);
   set isDragging(bool value);
   void didChangeDependencies(BuildContext context);
-  void toggleVolume();
-  void setVolume(double volume);
-  void syncVolume([Object? value]);
+  double? _lastVolume;
+  late final RxDouble desktopVolume = RxDouble(Pref.desktopVolume);
+
+  Media buildAudioMedia(
+    String url, {
+    Duration? start,
+    required Volume? volume,
+  }) => Media(url, start: start, extras: audioFilterExtras(volume));
+
+  Future<void> initDesktopVolume() async {
+    if (!PlatformUtils.isDesktop) return;
+    resetVolumeFilterCache();
+    await setVolumeCapped(player, desktopVolume.value);
+  }
+
+  void toggleVolume() {
+    if (_lastVolume == null) {
+      _lastVolume = desktopVolume.value;
+      setVolume(0, clearLastVolume: false);
+    } else {
+      setVolume(_lastVolume!);
+    }
+  }
+
+  void setVolume(double volume, {bool clearLastVolume = true}) {
+    if (clearLastVolume) {
+      _lastVolume = null;
+    }
+    desktopVolume.value = volume;
+    setVolumeCapped(player, volume);
+  }
+
+  void syncVolume([_]) {
+    final volume = desktopVolume.value;
+    final video = PlPlayerController.instance;
+    if (video != null) {
+      video.volume.value = volume;
+      video.setVolumeCapped(
+        video.videoPlayerController,
+        video.isMuted ? 0 : volume,
+      );
+    }
+    GStorage.setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
+  }
+
   void setSpeed(double value);
   bool isPlaying();
   bool playNext();
@@ -68,12 +113,9 @@ mixin BaseAudioController<T>
   final RxInt duration = RxInt(0);
 
   Timer? _statusTimer;
-  double? _lastVolume;
   @override
   late double speed = 1.0;
   PlayerStatus playerStatus = .paused;
-  @override
-  late final RxDouble desktopVolume = RxDouble(Pref.desktopVolume);
   @override
   late final Rx<PlayRepeat> playMode = Pref.audioPlayMode.obs;
   @override
@@ -125,34 +167,6 @@ mixin BaseAudioController<T>
       player.setRate(value);
       updatePlaybackState();
     }
-  }
-
-  @override
-  void toggleVolume() {
-    if (_lastVolume == null) {
-      _lastVolume = desktopVolume.value;
-      setVolume(0, clearLastVolme: false);
-    } else {
-      setVolume(_lastVolume!);
-    }
-  }
-
-  @override
-  void setVolume(double volume, {bool clearLastVolme = true}) {
-    if (clearLastVolme) {
-      _lastVolume = null;
-    }
-    desktopVolume.value = volume;
-    player?.setVolume(volume * 100);
-  }
-
-  @override
-  void syncVolume([_]) {
-    final volume = desktopVolume.value;
-    PlPlayerController.instance
-      ?..volume.value = volume
-      ..videoPlayerController?.setVolume(volume * 100);
-    GStorage.setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
   }
 
   void startStatusTimer() {
@@ -224,11 +238,18 @@ mixin BaseAudioController<T>
     );
   }
 
-  Future<void> onOpenMedia(String url, {bool grpc = true}) async {
+  Future<void> onOpenMedia(
+    String url, {
+    bool grpc = true,
+    required Volume? volume,
+  }) async {
     await _initPlayerIfNeeded();
     if (player == null) return;
     _setMediaHeaderIfNeeded(grpc);
-    await player!.open(Media(url, start: start), play: false);
+    await player!.open(
+      buildAudioMedia(url, start: start, volume: volume),
+      play: false,
+    );
     await onPlay();
     start = null;
   }
@@ -252,7 +273,7 @@ mixin BaseAudioController<T>
       configuration: PlayerConfiguration(
         options: {
           'volume': PlatformUtils.isDesktop
-              ? (desktopVolume.value * 100).toString()
+              ? '100'
               : Pref.playerVolume.toString(),
           ...Pref.initBuffer(),
         },
@@ -263,6 +284,8 @@ mixin BaseAudioController<T>
       player = null;
       return;
     }
+    await initDesktopVolume();
+    if (isClosed) return;
     final stream = player!.stream;
     subscriptions = [
       stream.position.listen((position) {
