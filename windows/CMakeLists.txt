@@ -57,6 +57,21 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+# Populate the shared cache before media_kit checks it. Its bundled build
+# lacks alimiter/loudnorm, which breaks playback with normalization enabled.
+include(libmpv_cache.cmake)
+set(mpv_name "mpv-dev-x86_64-20261210-git-afd386480c.7z")
+set(mpv_archive "${CMAKE_BINARY_DIR}/${mpv_name}")
+set(mpv_sha256 "9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5")
+if(EXISTS "${mpv_archive}")
+  file(SHA256 "${mpv_archive}" cached_mpv_hash)
+endif()
+if(NOT cached_mpv_hash STREQUAL mpv_sha256)
+  file(DOWNLOAD
+    "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/${mpv_name}"
+    "${mpv_archive}" EXPECTED_HASH "SHA256=${mpv_sha256}" TLS_VERIFY ON)
+endif()
+refresh_libmpv_cache("${mpv_archive}" "${CMAKE_BINARY_DIR}/libmpv")
 include(flutter/generated_plugins.cmake)
 include(fix_media_kit_size.cmake)
 
