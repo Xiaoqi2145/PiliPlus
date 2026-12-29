@@ -27,6 +27,7 @@ import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/android_background_video.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/frame_probe.dart';
@@ -197,6 +198,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final RxBool isFullScreen = false.obs;
   // 系统原生 PiP 状态（由原生侧 onPipChanged 推送）
   final RxBool isNativePip = false.obs;
+  AppLifecycleListener? _androidLifecycle;
+  AndroidBackgroundVideo? _backgroundVideo;
   bool isLive = false;
 
   bool _isVertical = false;
@@ -807,6 +810,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     if (Platform.isAndroid) {
+      _androidLifecycle = AppLifecycleListener(
+        onStateChange: (_) => _backgroundVideo?.update(),
+      );
       // 原生侧 PiP 状态变化推送，用于同步应用内小窗与系统 PiP
       Utils.channel.setMethodCallHandler((call) async {
         if (call.method == 'onPipChanged') {
@@ -814,6 +820,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           isNativePip.value = isInPip;
           PipOverlayService.isNativePip = isInPip;
           LivePipOverlayService.isNativePip = isInPip;
+          _backgroundVideo?.update();
         }
       });
 
@@ -885,6 +892,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     try {
       _processing = true;
+      _backgroundVideo?.dispose();
+      _backgroundVideo = null;
       this.isLive = isLive;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
@@ -954,6 +963,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
     } finally {
       _processing = false;
+      _backgroundVideo?.update();
     }
   }
 
@@ -1135,14 +1145,37 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     assert(!isLive || seekTo == null);
-    await player.open(
-      Media(
-        video,
-        start: seekTo,
-        extras: extras.isEmpty ? null : extras,
-      ),
-      play: false,
+    final media = Media(
+      video,
+      start: seekTo,
+      extras: extras.isEmpty ? null : extras,
     );
+    await player.open(media, play: false);
+    if (Platform.isAndroid &&
+        !isLive &&
+        !onlyPlayAudio.value &&
+        identical(this.dataSource, dataSource) &&
+        _playerCount > 0) {
+      _backgroundVideo = AndroidBackgroundVideo(
+        player: player,
+        video: media,
+        audioUrl: dataSource is NetworkSource ? dataSource.audioSource : null,
+        inBackground: () =>
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.paused &&
+            continuePlayInBackground.value &&
+            !onlyPlayAudio.value &&
+            !isLive &&
+            !isPipMode &&
+            !_isInInAppPip,
+        canSwitch: () =>
+            _playIntent &&
+            !_processing &&
+            !_streamRecoveryInProgress &&
+            !isSeeking.value &&
+            !isBuffering.value,
+      );
+    }
   }
 
   Future<void>? refreshPlayer() {
@@ -1150,7 +1183,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return null;
     }
     if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
-      var media = ctr.current.last;
+      var media = _backgroundVideo?.prepareRetry() ?? ctr.current.last;
       if (!isLive) media = media.copyWith(start: ctr.state.position);
       return ctr.open(media, play: true);
     }
@@ -1259,6 +1292,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       /// playing
       stream.playing.listen((bool playing) {
         if (!_stateGeneration.isCurrent(eventGeneration)) return;
+        _backgroundVideo?.update();
         if (playing) {
           _playbackStalledSince = null;
           playerStatus = .playing;
@@ -1374,6 +1408,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           _playbackStalledSince = null;
         }
         _blockingBufferDetector.update(buffering);
+        if (!buffering) _backgroundVideo?.update();
       }),
       if (kDebugMode)
         stream.log.listen(((PlayerLog log) {
@@ -1387,6 +1422,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         })),
       stream.error.listen((String event) {
+        if (_backgroundVideo?.onAudioError() ?? false) return;
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
           return;
@@ -2629,6 +2665,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _rateCoordinatorDisposed = true;
+    _androidLifecycle?.dispose();
+    _backgroundVideo?.dispose();
+    _backgroundVideo = null;
     _playbackRateTrace?.stop('disposed');
     _longPressGeneration++;
     _clearLongPressSession();
