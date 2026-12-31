@@ -228,4 +228,24 @@ void main() {
       policy.dispose();
     },
   );
+
+  testWidgets(
+    'audio failover retains audio mode and restores updated DASH in PiP',
+    (tester) async {
+      policy.update();
+      await advance(tester, 61);
+      const nextAudio = 'https://backup.example/audio';
+      const next = Media('edl://video+backup', extras: {'af': 'volume=1'});
+      final target = policy.retarget(next, nextAudio);
+      expect(target.uri, nextAudio);
+      expect(target.extras, video.extras);
+      player.current[0] = target;
+      pip = true;
+      policy.update();
+      await tester.pump();
+      expect(player.current.single.uri, next.uri);
+      expect(player.current.single.start, player.state.position);
+      policy.dispose();
+    },
+  );
 }

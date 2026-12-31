@@ -22,6 +22,7 @@ import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
@@ -51,6 +52,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/cdn_routes.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
 import 'package:PiliPlus/services/service_locator.dart';
@@ -148,6 +150,42 @@ class VideoDetailController extends GetxController
   late VideoItem firstVideo;
   String? videoUrl;
   String? audioUrl;
+  CdnTrack? _videoTrack, _audioTrack;
+
+  String _selectTrack(Iterable<String> urls, {bool audio = false}) {
+    final primary = VideoUtils.getCdnUrl(urls, isAudio: audio);
+    if (Platform.isAndroid) {
+      final track = CdnTrack(
+        primary,
+        urls,
+        adaptive: VideoUtils.cdnService == CDNService.backupUrl,
+      );
+      if (audio) {
+        _audioTrack = track;
+      } else {
+        _videoTrack = track;
+        _audioTrack = null;
+      }
+    }
+    return primary;
+  }
+
+  NetworkSource _networkSource() {
+    final video = _videoTrack;
+    final audio = _audioTrack;
+    if (video != null &&
+        video.primary == videoUrl &&
+        (audio?.primary ?? '') == (audioUrl ?? '')) {
+      final routes = CdnRoutes(video, audio, CdnHistory.shared);
+      return NetworkSource(
+        videoSource: routes.video,
+        audioSource: routes.audio,
+        routes: routes,
+      );
+    }
+    return NetworkSource(videoSource: videoUrl!, audioSource: audioUrl);
+  }
+
   Duration? defaultST;
   Duration? playedTime;
   String playedTimePos(bool hasParams) {
@@ -896,7 +934,7 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+    videoUrl = _selectTrack(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
     if (currentAudioQa != null) {
@@ -904,7 +942,7 @@ class VideoDetailController extends GetxController
         (i) => i.id == currentAudioQa!.code,
         orElse: () => data.dash!.audio!.first,
       );
-      audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+      audioUrl = _selectTrack(firstAudio.playUrls, audio: true);
     }
 
     playerInit();
@@ -995,10 +1033,7 @@ class VideoDetailController extends GetxController
                 isMp4: entry.mediaType == 1,
                 hasDashAudio: entry.hasDashAudio,
               )
-            : NetworkSource(
-                videoSource: videoUrl!,
-                audioSource: audioUrl,
-              ),
+            : _networkSource(),
         seekTo: seek,
         duration: data.timeLength == null
             ? null
@@ -1256,9 +1291,10 @@ class VideoDetailController extends GetxController
               final video = VideoUtils.getCdnUrl(i.playUrls);
               sb.write('%${video.length}%$video,length=${i.length! / 1000};');
             }
+            _videoTrack = _audioTrack = null;
             videoUrl = sb.toString();
           } else {
-            videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
+            videoUrl = _selectTrack(durl.single.playUrls);
           }
 
           audioUrl = '';
@@ -1326,7 +1362,7 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+      videoUrl = _selectTrack(firstVideo.playUrls);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
@@ -1335,7 +1371,7 @@ class VideoDetailController extends GetxController
           audioList,
           plPlayerController.cacheAudioQa,
         );
-        audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+        audioUrl = _selectTrack(firstAudio.playUrls, audio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {
         audioUrl = '';
@@ -1407,6 +1443,7 @@ class VideoDetailController extends GetxController
   final RxList<Subtitle> subtitles = RxList<Subtitle>();
   final Map<int, SubtitleData> vttSubtitles = {};
   late final vttSubtitlesIndex = (-1).obs;
+
   /// 读取/转换本地字幕文件，并把结果写入 [cacheIndex] 槽位。
   ///
   /// 槽位由调用方按"字幕在列表中的真实下标"给出：加载列表里已有的
@@ -1690,6 +1727,7 @@ class VideoDetailController extends GetxController
 
     playedTime = null;
     defaultST = null;
+    _videoTrack = _audioTrack = null;
     videoUrl = null;
     audioUrl = null;
 
@@ -1998,6 +2036,7 @@ class VideoDetailController extends GetxController
           TextButton(
             onPressed: () {
               Get.back();
+              _videoTrack = _audioTrack = null;
               this.videoUrl = videoUrl;
               this.audioUrl = audioUrl;
               playerInit();

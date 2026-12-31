@@ -1,3 +1,4 @@
+import 'package:PiliPlus/plugin/pl_player/utils/cdn_routes.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:path/path.dart' as path;
 
@@ -12,7 +13,10 @@ sealed class DataSource {
 }
 
 class NetworkSource extends DataSource {
+  final CdnRoutes? routes;
+
   NetworkSource({
+    this.routes,
     required super.videoSource,
     required super.audioSource,
   });

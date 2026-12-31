@@ -28,6 +28,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/android_background_video.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/cdn_routes.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/frame_probe.dart';
@@ -200,6 +201,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final RxBool isNativePip = false.obs;
   AppLifecycleListener? _androidLifecycle;
   AndroidBackgroundVideo? _backgroundVideo;
+  CdnRoutes? _routes;
+  final _cdnRetry = CdnRetry();
+  bool _openedAudioOnly = false;
   bool isLive = false;
 
   bool _isVertical = false;
@@ -892,6 +896,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     try {
       _processing = true;
+      _cdnRetry.cancel();
+      _routes = null;
       _backgroundVideo?.dispose();
       _backgroundVideo = null;
       this.isLive = isLive;
@@ -1128,7 +1134,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     String video = dataSource.videoSource;
     if (dataSource.audioSource case final audio? when (audio.isNotEmpty)) {
-      if (onlyPlayAudio.value) {
+      if (dataSource is NetworkSource && dataSource.routes != null) {
+        video = dataSource.routes!.mediaUri(onlyPlayAudio.value);
+      } else if (onlyPlayAudio.value) {
         video = audio;
       } else {
         // dely_open need provide length
@@ -1150,6 +1158,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       start: seekTo,
       extras: extras.isEmpty ? null : extras,
     );
+    if (identical(this.dataSource, dataSource)) {
+      _routes = dataSource is NetworkSource ? dataSource.routes : null;
+      _openedAudioOnly = onlyPlayAudio.value && _routes?.audio != null;
+    }
     await player.open(media, play: false);
     if (Platform.isAndroid &&
         !isLive &&
@@ -1159,6 +1171,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _backgroundVideo = AndroidBackgroundVideo(
         player: player,
         video: media,
+        manualAudio: () => onlyPlayAudio.value,
         audioUrl: dataSource is NetworkSource ? dataSource.audioSource : null,
         inBackground: () =>
             WidgetsBinding.instance.lifecycleState ==
@@ -1375,6 +1388,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             _seekHandoff.acceptPosition(posInSeconds, previousSeconds)) {
           if (posInSeconds != previousSeconds) {
             _playbackStalledSince = null;
+            _sampleCdn(player, posInSeconds);
           }
           this.position.value = posInSeconds;
 
@@ -1422,6 +1436,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         })),
       stream.error.listen((String event) {
+        if (_handleCdnError(player, event)) return;
         if (_backgroundVideo?.onAudioError() ?? false) return;
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
@@ -1538,6 +1553,106 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           ? Duration.zero
           : DateTime.now().difference(stalledSince),
     );
+  }
+
+  void _sampleCdn(NativePlayer player, int second) {
+    final routes = _routes;
+    if (routes == null ||
+        !player.state.playing ||
+        player.state.buffering ||
+        _processing ||
+        isSeeking.value ||
+        _backgroundVideo?.switching == true) {
+      return;
+    }
+    final audioOnly = _openedAudioOnly || _backgroundVideo?.standalone == true;
+    if (!audioOnly &&
+        (onlyPlayAudio.value || _backgroundVideo?.videoDisabled == true)) {
+      return;
+    }
+    routes.observe(
+      second,
+      () => double.tryParse(_getPlayerProperty('cache-speed')) ?? 0,
+      audioOnly: audioOnly,
+    );
+  }
+
+  // mpv can report playing=true throughout a network stall. Require a
+  // stationary clock as well as a transport error before replacing anything.
+  bool _handleCdnError(NativePlayer player, String event) {
+    final routes = _routes;
+    if (routes == null || !identical(player, _videoPlayerController)) {
+      return false;
+    }
+    if (!CdnRoutes.networkError(event)) return _cdnRetry.pending;
+    if (_cdnRetry.pending) return true;
+    final intent = _playbackIntentGeneration;
+    final opening = _processing && _autoPlay;
+    final network = routes.history.network;
+    final failedUri = player.current.lastOrNull?.uri;
+    _cdnRetry.schedule(() => player.state.position, (stalled) async {
+      final start = player.state.position;
+      bool current() =>
+          stalled() &&
+          identical(routes, _routes) &&
+          identical(player, _videoPlayerController) &&
+          _playIntent &&
+          !_processing &&
+          !isSeeking.value &&
+          !player.state.completed &&
+          !_streamRecoveryInProgress &&
+          _backgroundVideo?.switching != true &&
+          (intent == _playbackIntentGeneration ||
+              (opening && intent + 1 == _playbackIntentGeneration));
+      if (!current()) return;
+      var exhausted = false;
+      try {
+        await player.lock.synchronized(() async {
+          if (!current() || player.current.length != 1) return;
+          final policy = _backgroundVideo;
+          final audioOnly = _openedAudioOnly || policy?.standalone == true;
+          final media = player.current.single;
+          if (media.uri != failedUri ||
+              media.uri != routes.mediaUri(audioOnly)) {
+            return;
+          }
+          if (!routes.advance(
+            event,
+            audioOnly: audioOnly,
+            penalize: network == routes.history.network,
+          )) {
+            if (!(policy?.onAudioError() ?? false)) exhausted = true;
+            return;
+          }
+          final target = media.copyWith(
+            uri: routes.mediaUri(_openedAudioOnly),
+            start: start == Duration.zero ? media.start : start,
+          );
+          final next = policy?.retarget(target, routes.audio) ?? target;
+          videoPlayerServiceHandler?.beginTransition();
+          await player.open(next, play: true, synchronized: false);
+        });
+      } catch (error) {
+        debugPrint('CDN recovery: ${error.runtimeType}');
+        exhausted = true;
+      }
+      if (!identical(routes, _routes)) return;
+      _backgroundVideo?.update();
+      if (exhausted && current()) {
+        if (!_cdnRetry.allowRefresh(cid, DateTime.now())) {
+          videoPlayerServiceHandler?.endTransition(playing: false);
+          return;
+        }
+        videoPlayerServiceHandler?.beginTransition();
+        try {
+          if (await onMediaSourceExpired?.call() ?? false) return;
+        } catch (error) {
+          debugPrint('CDN refresh: ${error.runtimeType}');
+        }
+        if (current()) videoPlayerServiceHandler?.endTransition(playing: false);
+      }
+    });
+    return true;
   }
 
   Future<void> _recoverStreamAfterError(
@@ -1688,6 +1803,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// [isSeek] 仅作为拖动预览语义保留给旧的调用方（BlockMixin 等）；不再触发
   /// 任何对未来 buffer 事件的等待。
   Future<void> seekTo(Duration position, {bool isSeek = true}) async {
+    _cdnRetry.cancel();
     if (_playerCount == 0) {
       return;
     }
@@ -2613,6 +2729,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 只给手动暂停路径使用：在原生暂停回调前同步撤销播放意图，
   /// 防止旧的异常恢复定时器或错误回调把刚暂停的播放器重新拉起。
   void cancelPendingRecoveryForManualPause() {
+    _cdnRetry.cancel();
     _playbackIntentGeneration++;
     _stopWakeLockTimer();
     _playIntent = false;
@@ -2666,6 +2783,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     _rateCoordinatorDisposed = true;
     _androidLifecycle?.dispose();
+    _cdnRetry.cancel();
+    _routes = null;
     _backgroundVideo?.dispose();
     _backgroundVideo = null;
     _playbackRateTrace?.stop('disposed');

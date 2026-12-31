@@ -8,6 +8,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/proxy.dart';
 import 'package:PiliPlus/http/retry_interceptor.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/cdn_routes.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
@@ -131,7 +132,15 @@ class Request {
   }
 
   static void _watchConnectivity() {
-    Connectivity().onConnectivityChanged.skip(1).listen(_onConnectivityChanged);
+    var first = true;
+    Connectivity().onConnectivityChanged.listen((result) {
+      if (Platform.isAndroid) {
+        CdnHistory.shared.network = (result.map((e) => e.name).toList()..sort())
+            .join(',');
+      }
+      if (!first) _onConnectivityChanged(result);
+      first = false;
+    });
   }
 
   static (IOHttpClientAdapter, ConnectionManager?) _createPool() {
