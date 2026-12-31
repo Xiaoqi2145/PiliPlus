@@ -66,6 +66,14 @@ List<SettingsModel> get videoSettings => [
     getSubtitle: () => '当前使用：${Pref.liveCdnUrl ?? "默认"}',
     onTap: _showLiveCDNDialog,
   ),
+  if (Platform.isAndroid)
+    const SwitchModel(
+      title: '智能 CDN 优选',
+      subtitle: '使用备用 URL 时，仅在 Wi-Fi 下对比两个视频节点，每次约 128 KiB，优先复用缓存',
+      leading: Icon(Icons.network_check),
+      setKey: SettingBoxKey.smartCdn,
+      defaultVal: true,
+    ),
   const SwitchModel(
     title: 'CDN 测速',
     leading: Icon(Icons.speed),

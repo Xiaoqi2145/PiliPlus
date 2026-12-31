@@ -77,13 +77,22 @@ class CdnHistory {
         Duration(minutes: 3 * (q.failures + 1).clamp(1, 3)),
       )
       ..failures = q.failures + 1
+      ..probeSpeed = 0
       ..samples = 0;
   }
 
-  double score(String host, bool audio) {
+  void recordProbe(String host, double speed) {
+    if (!speed.isFinite || speed <= 0) return;
+    _quality(host, false)
+      ..probeSpeed = speed
+      ..updated = _now();
+  }
+
+  double score(String host, bool audio, {bool includeProbe = true}) {
     final q = _quality(host, audio);
     if (q.until?.isAfter(_now()) ?? false) return -1;
-    return q.samples >= 2 ? q.speed : 0;
+    if (q.samples >= 2) return q.speed;
+    return includeProbe ? q.probeSpeed : 0;
   }
 }
 
@@ -92,6 +101,7 @@ class _Quality {
   DateTime updated;
   DateTime? until;
   double speed = 0;
+  double probeSpeed = 0;
   int samples = 0;
   int failures = 0;
 }
@@ -110,7 +120,12 @@ class CdnTrack {
     return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
   }
 
-  List<String> order(CdnHistory history, bool audio) {
+  List<String> order(
+    CdnHistory history,
+    bool audio, {
+    bool smart = false,
+    bool pinned = false,
+  }) {
     final result = [...urls];
     double rank(String url) {
       final uri = Uri.parse(url);
@@ -120,27 +135,70 @@ class CdnTrack {
               !uri.path.contains('/upgcxcode/'))) {
         return -2;
       }
-      return history.score(uri.host, audio);
+      return history.score(uri.host, audio, includeProbe: smart);
     }
 
     // Preserve API order on ties and keep manual choices pinned.
+    final pin = !adaptive || pinned;
     final ranked =
-        result.skip(adaptive ? 0 : 1).map((url) => (url, rank(url))).toList()
+        result.skip(pin ? 1 : 0).map((url) => (url, rank(url))).toList()
           ..sort((a, b) {
             final byScore = b.$2.compareTo(a.$2);
             return byScore != 0
                 ? byScore
                 : result.indexOf(a.$1).compareTo(result.indexOf(b.$1));
           });
-    return [if (!adaptive) primary, for (final item in ranked) item.$1];
+    return [if (pin) primary, for (final item in ranked) item.$1];
   }
 }
 
 class CdnRoutes {
-  CdnRoutes(CdnTrack video, CdnTrack? audio, this.history)
-    : _videos = video.order(history, false),
+  CdnRoutes(CdnTrack video, CdnTrack? audio, this.history, {bool smart = false})
+    : _videos = video.order(history, false, smart: smart),
+      _probeAllowed = smart && video.adaptive,
       _audios = audio?.order(history, true) ?? [];
   final CdnHistory history;
+  final bool _probeAllowed;
+  bool _opened = false;
+
+  // Restrict active requests to normal HTTPS mirrors. Signed proxy, P2P,
+  // redirect and custom addresses remain available to the normal player.
+  List<Uri> probeCandidates() {
+    if (!_probeAllowed || _opened || history.network != 'wifi') return [];
+    final candidates = <String, Uri>{};
+    for (final url in _videos) {
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.port != 443 ||
+          uri.userInfo.isNotEmpty ||
+          !uri.path.startsWith('/upgcxcode/') ||
+          !uri.host.startsWith('upos-') ||
+          uri.host.contains('-302.') ||
+          !(uri.host.endsWith('.bilivideo.com') ||
+              uri.host.endsWith('.akamaized.net')) ||
+          uri.queryParameters['os'] == 'mcdn') {
+        continue;
+      }
+      final score = history.score(uri.host, false);
+      if (score > 0) return [];
+      if (score == 0) candidates[uri.host] ??= uri;
+    }
+    return candidates.values.take(2).toList();
+  }
+
+  void markOpened() => _opened = true;
+
+  void updateRanking() {
+    if (!_probeAllowed || _videos.length < 2) return;
+    final ranked = CdnTrack(
+      video,
+      _videos,
+      adaptive: true,
+    ).order(history, false, smart: true, pinned: _opened);
+    _videos.setAll(0, ranked);
+  }
+
   final List<String> _videos, _audios;
   String get video => _videos.first;
   String? get audio => _audios.firstOrNull;
@@ -175,6 +233,7 @@ class CdnRoutes {
       message.contains('Failed to resolve hostname');
 
   bool advance(String error, {required bool audioOnly, bool penalize = true}) {
+    _opened = true;
     final a = audio;
     final audioFailed = audioOnly || (a != null && error.contains(a));
     final videoFailed = !audioOnly && error.contains(video);

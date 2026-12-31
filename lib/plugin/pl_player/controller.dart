@@ -28,6 +28,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/android_background_video.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/cdn_probe.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/cdn_routes.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
@@ -815,12 +816,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     if (Platform.isAndroid) {
       _androidLifecycle = AppLifecycleListener(
-        onStateChange: (_) => _backgroundVideo?.update(),
+        onStateChange: (state) {
+          if (state != AppLifecycleState.resumed) CdnProbe.shared.cancel();
+          _backgroundVideo?.update();
+        },
       );
       // 原生侧 PiP 状态变化推送，用于同步应用内小窗与系统 PiP
       Utils.channel.setMethodCallHandler((call) async {
         if (call.method == 'onPipChanged') {
           final bool isInPip = call.arguments as bool;
+          if (isInPip) CdnProbe.shared.cancel();
           isNativePip.value = isInPip;
           PipOverlayService.isNativePip = isInPip;
           LivePipOverlayService.isNativePip = isInPip;
@@ -896,6 +901,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     try {
       _processing = true;
+      CdnProbe.shared.cancel();
       _cdnRetry.cancel();
       _routes = null;
       _backgroundVideo?.dispose();
@@ -906,6 +912,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       this.height = height;
       this.dataSource = dataSource;
       _autoPlay = autoplay;
+      // Never await probes. Only results ready before media construction
+      // can influence the current video. Late results warm the next load.
+      if (Platform.isAndroid &&
+          autoplay &&
+          !isLive &&
+          dataSource is NetworkSource &&
+          dataSource.routes != null) {
+        CdnProbe.shared.start(
+          dataSource.routes!,
+          () =>
+              identical(this.dataSource, dataSource) &&
+              _playerCount > 0 &&
+              !onlyPlayAudio.value &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed &&
+              !isPipMode &&
+              !_isInInAppPip &&
+              !Pref.enableSystemProxy,
+        );
+      }
       // 初始化数据加载状态
       dataStatus.value = DataStatus.loading;
       // 初始化全屏方向
@@ -1132,10 +1158,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       'video-rotate': ?rotate?.toString(),
     };
 
-    String video = dataSource.videoSource;
+    final routes = dataSource is NetworkSource ? dataSource.routes : null;
+    routes?.markOpened();
+    String video = routes?.video ?? dataSource.videoSource;
     if (dataSource.audioSource case final audio? when (audio.isNotEmpty)) {
-      if (dataSource is NetworkSource && dataSource.routes != null) {
-        video = dataSource.routes!.mediaUri(onlyPlayAudio.value);
+      if (routes != null) {
+        video = routes.mediaUri(onlyPlayAudio.value);
       } else if (onlyPlayAudio.value) {
         video = audio;
       } else {
@@ -1585,6 +1613,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return false;
     }
     if (!CdnRoutes.networkError(event)) return _cdnRetry.pending;
+    CdnProbe.shared.cancel();
     if (_cdnRetry.pending) return true;
     final intent = _playbackIntentGeneration;
     final opening = _processing && _autoPlay;
@@ -2729,6 +2758,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 只给手动暂停路径使用：在原生暂停回调前同步撤销播放意图，
   /// 防止旧的异常恢复定时器或错误回调把刚暂停的播放器重新拉起。
   void cancelPendingRecoveryForManualPause() {
+    CdnProbe.shared.cancel();
     _cdnRetry.cancel();
     _playbackIntentGeneration++;
     _stopWakeLockTimer();
@@ -2783,6 +2813,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     _rateCoordinatorDisposed = true;
     _androidLifecycle?.dispose();
+    CdnProbe.shared.cancel();
     _cdnRetry.cancel();
     _routes = null;
     _backgroundVideo?.dispose();

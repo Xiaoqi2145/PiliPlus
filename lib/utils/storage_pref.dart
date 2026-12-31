@@ -473,6 +473,9 @@ abstract final class Pref {
   static bool get continuePlayingPart =>
       _setting.get(SettingBoxKey.continuePlayingPart, defaultValue: true);
 
+  static bool get smartCdn =>
+      _setting.get(SettingBoxKey.smartCdn, defaultValue: true);
+
   static bool get cdnSpeedTest =>
       _setting.get(SettingBoxKey.cdnSpeedTest, defaultValue: true);
 

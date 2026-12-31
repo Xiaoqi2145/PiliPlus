@@ -176,7 +176,12 @@ class VideoDetailController extends GetxController
     if (video != null &&
         video.primary == videoUrl &&
         (audio?.primary ?? '') == (audioUrl ?? '')) {
-      final routes = CdnRoutes(video, audio, CdnHistory.shared);
+      final routes = CdnRoutes(
+        video,
+        audio,
+        CdnHistory.shared,
+        smart: Pref.smartCdn,
+      );
       return NetworkSource(
         videoSource: routes.video,
         audioSource: routes.audio,

@@ -8,6 +8,7 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/proxy.dart';
 import 'package:PiliPlus/http/retry_interceptor.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/cdn_probe.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/cdn_routes.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
@@ -135,8 +136,9 @@ class Request {
     var first = true;
     Connectivity().onConnectivityChanged.listen((result) {
       if (Platform.isAndroid) {
-        CdnHistory.shared.network = (result.map((e) => e.name).toList()..sort())
-            .join(',');
+        final network = (result.map((e) => e.name).toList()..sort()).join(',');
+        if (network != CdnHistory.shared.network) CdnProbe.shared.cancel();
+        CdnHistory.shared.network = network;
       }
       if (!first) _onConnectivityChanged(result);
       first = false;
