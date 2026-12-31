@@ -95,27 +95,36 @@ class SliverGridDelegateWithExtentAndRatio extends SliverGridDelegate {
       return layoutCache!;
     }
     crossAxisExtentCache = constraints.crossAxisExtent;
+    return layoutCache = layoutForWidth(
+      constraints.crossAxisExtent,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  SliverGridRegularTileLayout layoutForWidth(
+    double width, {
+    bool reverseCrossAxis = false,
+  }) {
     // Ensure a minimum count of 1, can be zero and result in an infinite extent
     // below when the window size is 0.
     final crossAxisCount = max(
       1,
-      (constraints.crossAxisExtent / (maxCrossAxisExtent + crossAxisSpacing))
-          .ceil(),
+      (width / (maxCrossAxisExtent + crossAxisSpacing)).ceil(),
     );
     final double usableCrossAxisExtent = max(
       0.0,
-      constraints.crossAxisExtent - crossAxisSpacing * (crossAxisCount - 1),
+      width - crossAxisSpacing * (crossAxisCount - 1),
     );
     final double childCrossAxisExtent = usableCrossAxisExtent / crossAxisCount;
     final double childMainAxisExtent =
         childCrossAxisExtent / childAspectRatio + mainAxisExtent;
-    return layoutCache = SliverGridRegularTileLayout(
+    return SliverGridRegularTileLayout(
       crossAxisCount: crossAxisCount,
       mainAxisStride: childMainAxisExtent + mainAxisSpacing,
       crossAxisStride: childCrossAxisExtent + crossAxisSpacing,
       childMainAxisExtent: childMainAxisExtent,
       childCrossAxisExtent: childCrossAxisExtent,
-      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+      reverseCrossAxis: reverseCrossAxis,
     );
   }
 

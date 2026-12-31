@@ -11,7 +11,7 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   late bool enableSaveLastData = Pref.enableSaveLastData;
 
   /// 可在设置页切换后立即生效，无需重启
-  RcmdSource rcmdSource = Pref.rcmdSource;
+  late RcmdSource rcmdSource = Pref.rcmdSource;
 
   int? lastRefreshAt;
   late bool savedRcmdTip = Pref.savedRcmdTip;
@@ -22,8 +22,7 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   @override
   void onInit() {
     super.onInit();
-    page = 0;
-    queryData();
+    onRefresh();
   }
 
   @override
@@ -63,12 +62,37 @@ class RcmdController extends CommonListController with RefreshImplMixin {
     }
   }
 
+  Future<void>? _request;
+  late RcmdSource _requestedSource;
+
+  // A refresh must not reset the page while an append is in flight.
+  // Coalesce pulls and discard old results when the source has changed.
   @override
-  Future<void> onRefresh() {
+  Future<void> onRefresh() async {
+    if (_request case final pending?) {
+      if (page == 0 && _requestedSource == rcmdSource) return pending;
+      await pending;
+      if (_request case final refresh?) return refresh;
+    }
+    if (isClosed) return;
     page = 0;
     isEnd = false;
-    return queryData();
+    await queryData();
   }
+
+  @override
+  Future<void> queryData([bool isRefresh = true]) {
+    if (_request case final pending?) return pending;
+    _requestedSource = rcmdSource;
+    return _request = super.queryData(isRefresh).whenComplete(() {
+      _request = null;
+      isLoading = false;
+    });
+  }
+
+  @override
+  bool customHandleResponse(bool isRefresh, Success response) =>
+      isClosed || _requestedSource != rcmdSource;
 
   void toTopAndRefresh() {
     scrollController.jumpToTop();
