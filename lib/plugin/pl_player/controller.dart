@@ -34,6 +34,7 @@ import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/frame_probe.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/playback_diagnostics.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/windows_stall.dart';
 import 'package:PiliPlus/services/live_pip_overlay_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
@@ -202,6 +203,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final RxBool isNativePip = false.obs;
   AppLifecycleListener? _androidLifecycle;
   AndroidBackgroundVideo? _backgroundVideo;
+  WindowsStallWatch? _windowsWatch;
+  AppLifecycleListener? _windowsLifecycle;
+  Future<NetworkSource?> Function()? renewWindowsSource;
   CdnRoutes? _routes;
   final _cdnRetry = CdnRetry();
   bool _openedAudioOnly = false;
@@ -368,6 +372,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     updatePipBounds(window);
     isDesktopPip = false;
+    _syncWindowsWatch();
     isFullScreen.value = false;
     final desktop = WindowController.instance..pip = false;
     if (desktop.showTitleBar && (!desktop.customTitleBar || Platform.isMacOS)) {
@@ -387,6 +392,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (isFullScreen.value) return;
 
     isDesktopPip = true;
+    _windowsWatch?.stop();
     isFullScreen.value = true;
 
     _lastWindowBounds = window.bounds;
@@ -901,6 +907,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     try {
       _processing = true;
+      _windowsWatch?.stop();
+      _windowsWatch = null;
       CdnProbe.shared.cancel();
       _cdnRetry.cancel();
       _routes = null;
@@ -995,6 +1003,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
     } finally {
       _processing = false;
+      _syncWindowsWatch();
       _backgroundVideo?.update();
     }
   }
@@ -1166,16 +1175,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         video = routes.mediaUri(onlyPlayAudio.value);
       } else if (onlyPlayAudio.value) {
         video = audio;
+      } else if (dataSource is NetworkSource) {
+        video = dataSource.mediaUri;
       } else {
         // dely_open need provide length
         video =
             ('edl://'
             '!no_chapters;'
             // '!delay_open,media_type=video;'
-            '%${isFileSource ? utf8.encode(video).length : video.length}%$video;'
+            '%${utf8.encode(video).length}%$video;'
             '!new_stream;!no_chapters;'
             // '!delay_open,media_type=audio;'
-            '%${isFileSource ? utf8.encode(audio).length : audio.length}%$audio');
+            '%${utf8.encode(audio).length}%$audio');
       }
       audioFilterExtras(volume, map: extras);
     }
@@ -1191,6 +1202,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _openedAudioOnly = onlyPlayAudio.value && _routes?.audio != null;
     }
     await player.open(media, play: false);
+    if (Platform.isWindows &&
+        !isLive &&
+        !onlyPlayAudio.value &&
+        identical(this.dataSource, dataSource) &&
+        _playerCount > 0) {
+      _attachWindowsWatch(player, dataSource);
+    }
     if (Platform.isAndroid &&
         !isLive &&
         !onlyPlayAudio.value &&
@@ -1219,7 +1237,111 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
+  bool get _windowsVideoVisible {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return (lifecycle == AppLifecycleState.resumed ||
+            lifecycle == AppLifecycleState.inactive) &&
+        !isPipMode &&
+        !_isInInAppPip &&
+        !onlyPlayAudio.value &&
+        !isLive;
+  }
+
+  void _syncWindowsWatch() {
+    final watch = _windowsWatch;
+    if (watch == null) return;
+    if (!_windowsVideoVisible) {
+      watch.stop();
+      return;
+    }
+    if (watch.busy) return;
+    if (_playIntent &&
+        !_processing &&
+        _videoPlayerController?.state.playing == true) {
+      watch.start();
+    } else {
+      watch.stop();
+    }
+  }
+
+  void _attachWindowsWatch(NativePlayer player, DataSource source) {
+    _windowsLifecycle ??= AppLifecycleListener(
+      onStateChange: (_) => _syncWindowsWatch(),
+    );
+    _windowsWatch = WindowsStallWatch(
+      read: (key) => readWindowsClock(player, key),
+      position: () => player.state.position,
+      eligible: () {
+        final state = player.state;
+        return identical(player, _videoPlayerController) &&
+            identical(source, dataSource) &&
+            _playerCount > 0 &&
+            !player.disposed &&
+            _playIntent &&
+            !_processing &&
+            !_streamRecoveryInProgress &&
+            !isSeeking.value &&
+            !longPressStatus.value &&
+            _windowsVideoVisible &&
+            state.playing &&
+            !state.completed &&
+            ((_windowsWatch?.awaitingRenewal == true &&
+                    state.position == Duration.zero) ||
+                (state.width > 0 &&
+                    state.position > Duration.zero &&
+                    state.duration - state.position >
+                        const Duration(seconds: 4)));
+      },
+      recover: (attempt, current) async {
+        try {
+          if (!current() || player.current.length != 1) return;
+          final media = player.current.single;
+          final intent = _playbackIntentGeneration;
+          String? freshUri;
+          if (attempt.action == StallAction.renew) {
+            if (source is! NetworkSource) return;
+            final fresh = await renewWindowsSource?.call();
+            if (fresh == null) return;
+            freshUri = fresh.mediaUri;
+          }
+          // The UI can pause, seek or change episodes while waiting for a
+          // URL or the native lock. Recheck the clocks inside the lock.
+          await player.lock.synchronized(() async {
+            if (intent != _playbackIntentGeneration ||
+                !current() ||
+                player.current.length != 1 ||
+                !identical(media, player.current.single)) {
+              return;
+            }
+            if (kDebugMode) {
+              debugPrint(
+                'Windows playback stall: ${attempt.action.name} at ${attempt.position}',
+              );
+            }
+            switch (attempt.action) {
+              case StallAction.seek:
+              case StallAction.rewind:
+                await player.seek(attempt.position, synchronized: false);
+              case StallAction.reopen:
+              case StallAction.renew:
+                await player.open(
+                  media.copyWith(uri: freshUri, start: attempt.position),
+                  play: true,
+                  synchronized: false,
+                );
+            }
+          });
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('Windows stall recovery: ${error.runtimeType}');
+          }
+        }
+      },
+    );
+  }
+
   Future<void>? refreshPlayer() {
+    _windowsWatch?.reset();
     if (dataSource is FileSource) {
       return null;
     }
@@ -1334,6 +1456,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       stream.playing.listen((bool playing) {
         if (!_stateGeneration.isCurrent(eventGeneration)) return;
         _backgroundVideo?.update();
+        _syncWindowsWatch();
         if (playing) {
           _playbackStalledSince = null;
           playerStatus = .playing;
@@ -1384,6 +1507,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       stream.completed.listen((bool completed) {
         if (!_stateGeneration.isCurrent(eventGeneration)) return;
         if (completed) {
+          _windowsWatch?.stop();
           _playbackStalledSince = null;
           eventGeneration = _stateGeneration.next();
           final generation = eventGeneration;
@@ -1688,7 +1812,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     NativePlayer player, {
     required bool fallbackToNextSourceOnFailure,
   }) async {
-    if (_streamRecoveryInProgress || dataSource is FileSource || !_playIntent) {
+    if (_windowsWatch?.busy == true ||
+        _streamRecoveryInProgress ||
+        dataSource is FileSource ||
+        !_playIntent) {
       return;
     }
     if (!identical(player, _videoPlayerController)) return;
@@ -1810,6 +1937,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 等不到下一次通知，跳转被挂起。现在不再等待未来的缓冲事件，调用方可以用
   /// 返回的 Future 判断跳转是否完成。
   Future<void> seek(Duration position) async {
+    _windowsWatch?.reset();
     final generation = _seekHandoff.begin(position.inSeconds);
     danmakuController?.clear();
     try {
@@ -1832,6 +1960,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// [isSeek] 仅作为拖动预览语义保留给旧的调用方（BlockMixin 等）；不再触发
   /// 任何对未来 buffer 事件的等待。
   Future<void> seekTo(Duration position, {bool isSeek = true}) async {
+    _windowsWatch?.reset();
     _cdnRetry.cancel();
     if (_playerCount == 0) {
       return;
@@ -2266,6 +2395,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _playIntent = true;
     try {
       await _videoPlayerController?.play();
+      _syncWindowsWatch();
     } catch (_) {
       if (intentGeneration == _playbackIntentGeneration) _playIntent = false;
       await audioSessionHandler?.setActive(false);
@@ -2277,6 +2407,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    _windowsWatch?.stop();
     if (!isInterrupt) {
       cancelPendingRecoveryForManualPause();
       audioSessionHandler?.cancelInterruptionResume();
@@ -2314,6 +2445,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void onSeekStart(int seekFrom) {
+    _windowsWatch?.reset();
     seekPosition.value = seekFrom;
     isSeeking.value = true;
   }
@@ -2758,6 +2890,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 只给手动暂停路径使用：在原生暂停回调前同步撤销播放意图，
   /// 防止旧的异常恢复定时器或错误回调把刚暂停的播放器重新拉起。
   void cancelPendingRecoveryForManualPause() {
+    _windowsWatch?.stop();
     CdnProbe.shared.cancel();
     _cdnRetry.cancel();
     _playbackIntentGeneration++;
@@ -2813,6 +2946,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     _rateCoordinatorDisposed = true;
     _androidLifecycle?.dispose();
+    _windowsLifecycle?.dispose();
+    _windowsWatch?.stop();
+    _windowsWatch = null;
+    renewWindowsSource = null;
     CdnProbe.shared.cancel();
     _cdnRetry.cancel();
     _routes = null;

@@ -15,6 +15,13 @@ sealed class DataSource {
 class NetworkSource extends DataSource {
   final CdnRoutes? routes;
 
+  String get mediaUri {
+    final audio = audioSource;
+    if (audio == null || audio.isEmpty) return videoSource;
+    return 'edl://!no_chapters;%${videoSource.length}%$videoSource;'
+        '!new_stream;!no_chapters;%${audio.length}%$audio';
+  }
+
   NetworkSource({
     this.routes,
     required super.videoSource,

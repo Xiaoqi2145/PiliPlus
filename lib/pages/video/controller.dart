@@ -1006,12 +1006,56 @@ class VideoDetailController extends GetxController
     return queryVideoUrl(fromReset: true);
   }
 
+  // Fetch only matching tracks. Do not reinitialize the page, change quality
+  // or start playback from an asynchronous response. The player owns the
+  // final eligibility check and resume position.
+  Future<NetworkSource?> _renewWindowsSource() async {
+    if (isQuerying ||
+        isClosed ||
+        isFileSource ||
+        plPlayerController.cid != cid.value ||
+        data.dash == null ||
+        videoUrl != VideoUtils.getCdnUrl(firstVideo.playUrls)) {
+      return null;
+    }
+    final generation = _queryGeneration;
+    final selected = firstVideo;
+    final result = await _getVideoUrl(selected.id);
+    if (generation != _queryGeneration ||
+        isClosed ||
+        isQuerying ||
+        plPlayerController.cid != cid.value ||
+        !identical(selected, firstVideo)) {
+      return null;
+    }
+    final dash = result.dataOrNull?.dash;
+    final video = dash?.video?.firstWhereOrNull(
+      (v) => v.id == selected.id && v.codecid == selected.codecid,
+    );
+    if (video == null || video.playUrls.isEmpty) return null;
+    String? sound;
+    if (audioUrl?.isNotEmpty == true) {
+      final audio = dash?.audio?.firstWhereOrNull(
+        (a) => a.id == currentAudioQa?.code,
+      );
+      if (audio == null || audio.playUrls.isEmpty) return null;
+      sound = VideoUtils.getCdnUrl(audio.playUrls, isAudio: true);
+    }
+    return NetworkSource(
+      videoSource: VideoUtils.getCdnUrl(video.playUrls),
+      audioSource: sound,
+    );
+  }
+
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
     int? generation,
   }) async {
     plPlayerController.onMediaSourceExpired = _recoverExpiredMediaSource;
+    if (Platform.isWindows) {
+      plPlayerController.renewWindowsSource = _renewWindowsSource;
+    }
     // 从应用内小窗恢复时播放器实例与数据源都仍然有效，再次
     // setDataSource 会重新 open 媒体（黑帧 + 回到起点）。这里只跳过媒体
     // 重建，后面的跳过片段/字幕/弹幕等元数据初始化仍然照常执行。
@@ -1709,6 +1753,7 @@ class VideoDetailController extends GetxController
       return;
     }
     plPlayerController.onMediaSourceExpired = null;
+    plPlayerController.renewWindowsSource = null;
     cid.close();
     if (isFileSource) {
       cacheLocalProgress();
